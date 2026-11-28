@@ -4,7 +4,7 @@
 
 # Culprit Fleet
 
-**Self-hosted database fleet command center, archive time-machine, and MCP server for SQL Server, PostgreSQL, and MySQL.**
+**Self-hosted database fleet command center, archive time-machine, and MCP server for SQL Server, PostgreSQL, TimescaleDB, YugabyteDB, MySQL, MariaDB, and ClickHouse.**
 
 [![Checks](https://github.com/culpritsql/culprit-fleet/actions/workflows/check.yml/badge.svg)](https://github.com/culpritsql/culprit-fleet/actions/workflows/check.yml)
 [![GHCR & Helm](https://github.com/culpritsql/culprit-fleet/actions/workflows/publish.yml/badge.svg)](https://github.com/culpritsql/culprit-fleet/actions/workflows/publish.yml)
@@ -27,7 +27,7 @@ Culprit separates **database collection** from **fleet investigation** so engine
 
 ```mermaid
 flowchart LR
-  DB[("SQL Server\nPostgreSQL · MySQL")] -->|"catalog & stats views"| COL["culprit-collector\n(inside DB network)"]
+  DB[("SQL Server · PostgreSQL\nTimescaleDB · YugabyteDB\nMySQL · MariaDB · ClickHouse")] -->|"catalog & stats views"| COL["culprit-collector\n(inside DB network)"]
   COL -->|"sealed telemetry &\ndiagnoses"| SINK[("ClickHouse + S3\nor ADX + Blob")]
   SINK -->|"read-only"| FLEET["culprit-fleet\n(Web UI + POST /mcp)"]
   IDP["Microsoft Entra ID\n/ OIDC"] -->|"RBAC & audit"| FLEET

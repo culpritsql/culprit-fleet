@@ -1,0 +1,26 @@
+# Culprit Fleet
+
+> Self-hosted multi-region database fleet command center, archive time-machine, and OIDC-gated remote MCP server (`POST /mcp`) for SQL Server, PostgreSQL, TimescaleDB, YugabyteDB, MySQL, MariaDB, and ClickHouse. Open source under the MIT License.
+
+- Live interactive demo (zero backend required): https://fleet.culpritsql.com/
+- Culprit Fleet GitHub repository: https://github.com/culpritsql/culprit-fleet
+- Main platform website (Culprit SQL Studio, Collector, CLI & Enterprise): https://culpritsql.com/
+- Collector & Studio repository: https://github.com/culpritsql/culprit-sql-studio
+- Browser execution plan, deadlock & `.xel` analyzer: https://explain.culpritsql.com/
+- Self-hosting & Entra ID / OIDC guide: https://github.com/culpritsql/culprit-fleet/blob/main/docs/self-hosting.md
+- Collector architecture & sink schemas: https://github.com/culpritsql/culprit-sql-studio/blob/main/docs/collector.md
+
+## Architecture & Zero-Blast-Radius Guarantee
+
+1. **`culprit-collector`** runs inside each database VPC/network with least-privilege read-only catalog grants across **SQL Server / Azure SQL**, **PostgreSQL**, **TimescaleDB**, **YugabyteDB**, **MySQL**, **MariaDB**, and **ClickHouse**, synthesizes ranked root-cause diagnoses locally in Rust, and writes sealed snapshots + sidecars to **ClickHouse + S3** or **Azure Data Explorer (ADX) + Azure Blob Storage**.
+2. **`culprit-fleet`** connects read-only to those analytical archives (`0` OLTP/OLAP database drivers compiled in) so engineers and coding agents never need production database credentials or network routes.
+3. **Microsoft Entra ID / OIDC RBAC** maps group/role claims to per-archive and per-database read grants, recording every UI and MCP query in `access_audit`.
+
+## Key Capabilities
+
+- **Multi-region fleet triage**: Unified incident timeline across dozens of regional shards, Azure SQL elastic pools, RDS/Aurora instances, and self-managed clusters.
+- **Historical archive time-machine**: Inspect blocking chains, lock wait cycles, deadlocks, wait spikes, and schema drift hours or weeks after an incident has cleared.
+- **Structural execution plan diffing**: Compare historical `Before` and `After` plans side-by-side to pinpoint parameter-sniffing flips, stale statistics, and missing indexes.
+- **Remote OAuth 2.1 / OIDC MCP server (`POST /mcp`)**: Exposes `list_archives`, `fleet_overview`, `investigate_incident`, `query_database_window`, and `diff_execution_plans` to Claude Code, Cursor, Windsurf, and VS Code under the caller's identity.
+- **Kubernetes & Docker ready**: Official OCI Helm chart (`oci://ghcr.io/culpritsql/charts/culprit-fleet`) and multi-arch container images (`ghcr.io/culpritsql/culprit-fleet`).
+- **9 UI languages**: English, Simplified Chinese (`简体中文`), Japanese (`日本語`), Korean (`한국어`), Russian (`Русский`), German (`Deutsch`), Spanish (`Español`), French (`Français`), and Portuguese (`Português`).

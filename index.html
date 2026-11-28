@@ -7,12 +7,14 @@
   <meta name="theme-color" content="#0f0e0c" media="(prefers-color-scheme: dark)" />
   <meta name="theme-color" content="#fbfaf7" media="(prefers-color-scheme: light)" />
   <title>Culprit · Fleet</title>
-  <meta name="description" content="Self-hosted multi-region database fleet command center, archive time-machine, and OIDC-gated MCP server for SQL Server, PostgreSQL, and MySQL." />
+  <meta name="description" content="Self-hosted multi-region database fleet command center, archive time-machine, and OIDC-gated MCP server for SQL Server, PostgreSQL, TimescaleDB, YugabyteDB, MySQL, MariaDB, and ClickHouse." />
+  <meta name="robots" content="index, follow, max-image-preview:large" />
+  <link rel="canonical" href="https://fleet.culpritsql.com/" />
   <link rel="icon" href="%BASE_URL%favicon.svg" type="image/svg+xml" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Culprit Fleet" />
   <meta property="og:title" content="Culprit Fleet: Self-Hosted Database Fleet Command Center &amp; MCP Server" />
-  <meta property="og:description" content="Investigate blocking storms, deadlocks, wait spikes, and execution plan flips across SQL Server, PostgreSQL, and MySQL over ClickHouse/S3 or ADX/Blob with zero DB credentials." />
+  <meta property="og:description" content="Investigate blocking storms, deadlocks, wait spikes, and execution plan flips across SQL Server, PostgreSQL, TimescaleDB, YugabyteDB, MySQL, MariaDB, and ClickHouse over ClickHouse/S3 or ADX/Blob with zero DB credentials." />
   <meta property="og:url" content="https://fleet.culpritsql.com/" />
   <meta property="og:image" content="https://fleet.culpritsql.com/og.png" />
   <meta property="og:image:width" content="1200" />
@@ -21,8 +23,52 @@
   <meta property="og:image:alt" content="Culprit Fleet multi-region database incident triage, execution plan diffing, and OIDC-gated MCP server" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Culprit Fleet: Self-Hosted Database Fleet Command Center &amp; MCP Server" />
-  <meta name="twitter:description" content="Multi-region database triage, historical time-machine, execution plan diffs, and OIDC-gated MCP server over ClickHouse or ADX. MIT open source." />
+  <meta name="twitter:description" content="Multi-region database triage, historical time-machine, execution plan diffs, and OIDC-gated MCP server across 7 SQL engines over ClickHouse or ADX. MIT open source." />
   <meta name="twitter:image" content="https://fleet.culpritsql.com/og.png" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://fleet.culpritsql.com/#website",
+        "url": "https://fleet.culpritsql.com/",
+        "name": "Culprit Fleet",
+        "inLanguage": ["en", "zh-Hans", "ja", "ko", "ru", "de", "es", "fr", "pt-BR"],
+        "sameAs": [
+          "https://culpritsql.com/",
+          "https://explain.culpritsql.com/",
+          "https://github.com/culpritsql",
+          "https://github.com/culpritsql/culprit-fleet",
+          "https://github.com/culpritsql/culprit-sql-studio"
+        ],
+        "publisher": {
+          "@type": "Organization",
+          "name": "Culprit SQL",
+          "url": "https://culpritsql.com/"
+        }
+      },
+      {
+        "@type": "WebApplication",
+        "@id": "https://fleet.culpritsql.com/#app",
+        "name": "Culprit Fleet",
+        "url": "https://fleet.culpritsql.com/",
+        "description": "Self-hosted multi-region database fleet command center, historical archive time-machine, and OIDC-gated remote MCP server for SQL Server, PostgreSQL, TimescaleDB, YugabyteDB, MySQL, MariaDB, and ClickHouse.",
+        "applicationCategory": "DeveloperApplication",
+        "applicationSubCategory": "Database Fleet Observability & Incident Triage",
+        "operatingSystem": "Linux, Kubernetes, Docker, Web Browser",
+        "isAccessibleForFree": true,
+        "license": "https://opensource.org/licenses/MIT",
+        "image": "https://fleet.culpritsql.com/og.png",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      }
+    ]
+  }
+  </script>
 </head>
 <body><div id="root"></div><script type="module" src="/src/ui/main.tsx"></script></body>
 </html>
