@@ -25,6 +25,7 @@ import {
   sectionUrl,
   spaClick,
   useLocationHref,
+  defaultWorkloadRange,
   type ArchiveRange,
   type Section,
 } from "./navigation";
@@ -576,11 +577,16 @@ export function Incident({
   const windowReport =
     boundedWindowReport ??
     (suppResult.status === "ready" ? suppResult.value : null);
-  const range = bounds ?? view?.report;
+  const range =
+    bounds ??
+    (section === "workload" && !revisionId && view
+      ? defaultWorkloadRange(view.report)
+      : view?.report);
 
   useEffect(() => {
     if (!view && !windowReport) return;
-    const incList = view?.report.incidents ?? windowReport?.incidents.incidents ?? [];
+    const incList =
+      view?.report.incidents ?? windowReport?.incidents.incidents ?? [];
     const activeAny = incList.some((i) => i.entry.lifecycle === "active");
     const waitingCount =
       windowReport?.telemetry?.activity

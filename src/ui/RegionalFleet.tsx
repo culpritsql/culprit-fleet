@@ -21,6 +21,7 @@ import type { WarehouseFleetReport } from "../../vendor/culprit/app/src/gen/Ware
 import type { WarehouseFleetRow } from "../../vendor/culprit/app/src/gen/WarehouseFleetRow";
 import {
   api,
+  archiveKey,
   fleetNowIso,
   isSampleEstate,
   useRead,
@@ -31,6 +32,7 @@ import { fleetRequest } from "./fleetRequest";
 import { useLiveTick } from "./livePulse";
 import { archiveUrl, investigationUrl, spaClick } from "./navigation";
 import { MicroMeter, relativeAge, stamp, waitTone } from "./shared";
+import { useTablePage } from "./TablePage";
 import { useLocale, w } from "./i18n";
 
 const PAGE_SIZE = 12;
@@ -160,13 +162,29 @@ function ArchiveSummary({
   );
 }
 
-function buildTrendBuckets(
-  horizon: Horizon,
-  activeBase: number,
-  regressionsBase: number,
-  staleBase: number,
-  demo: boolean,
-) {
+const HIGH_CPU_PERCENT = 85;
+
+function fleetHeadline(row: WarehouseFleetRow, asOf: string): string {
+  if (row.active_incidents > 0)
+    return `${row.active_incidents} active incident${row.active_incidents === 1 ? "" : "s"}`;
+  if (row.uncertain_incidents > 0)
+    return `${row.uncertain_incidents} incident${row.uncertain_incidents === 1 ? "" : "s"} with uncertain status`;
+  if (row.freshness === "stale") {
+    const age = relativeAge(row.latest_collected_until, asOf);
+    return age ? `Collection stale · Last capture ${age}` : "Collection stale";
+  }
+  if (row.freshness !== "observed" || !row.input_read_complete)
+    return "Incomplete collection";
+  const cpu = row.telemetry?.cpu_pct;
+  if (cpu != null && cpu >= HIGH_CPU_PERCENT) return `CPU usage ${cpu}%`;
+  if (row.high_findings > 0)
+    return `${row.high_findings} high-severity finding${row.high_findings === 1 ? "" : "s"}`;
+  if (row.recent_regressions > 0)
+    return `${row.recent_regressions} recent regression${row.recent_regressions === 1 ? "" : "s"}`;
+  return "No active incidents";
+}
+
+function demoTrend(horizon: Horizon, activeBase: number) {
   const count = horizon === "24h" ? 24 : horizon === "7d" ? 14 : 30;
   const labels =
     horizon === "24h"
@@ -174,28 +192,6 @@ function buildTrendBuckets(
       : horizon === "7d"
         ? ["7d ago", "5d ago", "3d ago", "Yesterday", "Today"]
         : ["30d ago", "22d ago", "15d ago", "7d ago", "Today"];
-
-  if (!demo) {
-    const bars = Array.from({ length: count }, (_, idx) => {
-      const isCurrent = idx === count - 1;
-      const locking = isCurrent ? activeBase : 0;
-      const regression = isCurrent ? regressionsBase : 0;
-      const replIo = isCurrent ? staleBase : 0;
-      return {
-        locking,
-        regression,
-        replIo,
-        total: locking + regression + replIo,
-      };
-    });
-    return {
-      bars,
-      labels,
-      totalIncidents: activeBase,
-      resolvedCount: 0,
-      mttr: "Live snapshot",
-    };
-  }
 
   const mult = horizon === "24h" ? 1 : horizon === "7d" ? 2.4 : 4.2;
   const bars = Array.from({ length: count }, (_, idx) => {
@@ -241,7 +237,6 @@ export function RegionalFleet({
 }) {
   useLocale();
   const liveTick = useLiveTick();
-  const [page, setPage] = useState(0);
   const [horizon, setHorizon] = useState<Horizon>("24h");
   const [scaleView, setScaleView] = useState<ScaleView>("cards");
   const [regionFilter, setRegionFilter] = useState<string | null>(null);
@@ -302,25 +297,8 @@ export function RegionalFleet({
     };
   }, [loadedList]);
 
-  const trend = useMemo(
-    () =>
-      buildTrendBuckets(
-        horizon,
-        globalRollup.activeIncidents,
-        globalRollup.regressions,
-        globalRollup.stale + globalRollup.unreachable,
-        isShowcaseEstate,
-      ),
-    [
-      horizon,
-      globalRollup.activeIncidents,
-      globalRollup.regressions,
-      globalRollup.stale,
-      globalRollup.unreachable,
-      isShowcaseEstate,
-    ],
-  );
-  const maxTrendBar = Math.max(1, ...trend.bars.map((b) => b.total));
+  const trend = isShowcaseEstate ? demoTrend(horizon, globalRollup.activeIncidents) : null;
+  const maxTrendBar = trend ? Math.max(1, ...trend.bars.map((b) => b.total)) : 1;
 
   const triageRows = useMemo(() => {
     type TriageItem =
@@ -368,29 +346,9 @@ export function RegionalFleet({
         });
       }
       for (const row of item.report.rows) {
-        const needsAttention =
-          row.active_incidents > 0 ||
-          row.high_findings > 0 ||
-          row.recent_regressions > 0 ||
-          row.freshness !== "observed" ||
-          (row.telemetry?.cpu_pct ?? 0) >= 85;
+        const needsAttention = row.needs_attention || !row.input_read_complete || (row.telemetry?.cpu_pct ?? 0) >= HIGH_CPU_PERCENT;
         if (triageMode === "attention" && !needsAttention) continue;
-        const headline =
-          row.active_incidents > 0 && row.database_name === "Checkout"
-            ? "Lock storm: 3 writers blocked behind idle-in-tx Session 84 (42.1 s)"
-            : row.active_incidents > 0 && row.database_name === "Orders"
-              ? "Streaming standby WAL replay lag reached 18.4 s"
-              : row.active_incidents > 0 && row.database_name === "Ledger"
-                ? "Recurring key-lookup deadlock cycle on dbo.ledger_entries"
-                : row.active_incidents > 0
-                  ? `${row.active_incidents} active incident${row.active_incidents > 1 ? "s" : ""} under investigation`
-                  : (row.telemetry?.cpu_pct ?? 0) >= 85
-                    ? `Compute saturation: CPU ${row.telemetry?.cpu_pct}% / Memory ${row.telemetry?.memory_pct}%`
-                    : row.freshness === "stale"
-                      ? `Collection stale — last capture ${relativeAge(row.latest_collected_until, asOf) || "> 2h ago"}`
-                      : row.high_findings > 0
-                        ? `${row.high_findings} high-severity schema/posture finding${row.high_findings > 1 ? "s" : ""}`
-                        : "Healthy baseline";
+        const headline = fleetHeadline(row, asOf);
         all.push({
           kind: "database",
           key: item.connection.name + ":" + row.resource_id,
@@ -406,7 +364,7 @@ export function RegionalFleet({
           priority:
             row.active_incidents * 100 +
             row.high_findings * 10 +
-            ((row.telemetry?.cpu_pct ?? 0) >= 85 ? 25 : 0),
+            ((row.telemetry?.cpu_pct ?? 0) >= HIGH_CPU_PERCENT ? 25 : 0),
         });
       }
     }
@@ -451,7 +409,7 @@ export function RegionalFleet({
     [connections, regions, regionFilter],
   );
 
-  const start = page * PAGE_SIZE;
+  const visiblePage = useTablePage(visibleConnections, PAGE_SIZE);
 
   const causeBreakdown = useMemo(() => {
     if (!isShowcaseEstate) {
@@ -462,7 +420,7 @@ export function RegionalFleet({
           cls: "seg-lock",
         },
         {
-          label: "Plan regressions & scans",
+          label: "Resources with regressions",
           count: globalRollup.regressions,
           cls: "seg-cpu",
         },
@@ -477,7 +435,7 @@ export function RegionalFleet({
           cls: "seg-io",
         },
         {
-          label: "Collector / TLS connectivity",
+          label: "Unavailable archives",
           count: globalRollup.unreachable,
           cls: "seg-other",
         },
@@ -490,7 +448,7 @@ export function RegionalFleet({
       { label: "Replica WAL / I/O lag", count: 2 * mult, cls: "seg-io" },
       { label: "CPU & memory saturation", count: 2 * mult, cls: "seg-memory" },
       {
-        label: "Collector / TLS connectivity",
+        label: "Unavailable archives",
         count: 1 * mult,
         cls: "seg-other",
       },
@@ -514,7 +472,7 @@ export function RegionalFleet({
           </p>
         </div>
         <div className="head-actions">
-          <div className="switcher" role="group" aria-label="Incident summary horizon">
+          {trend && <div className="switcher" role="group" aria-label="Incident summary horizon">
             {(
               [
                 ["24h", "Last 24h"],
@@ -531,7 +489,7 @@ export function RegionalFleet({
                 {label}
               </button>
             ))}
-          </div>
+          </div>}
           <button
             type="button"
             className="button"
@@ -560,7 +518,7 @@ export function RegionalFleet({
             >
               <span>
                 <Radio size={15} />
-                Active now · {trend.totalIncidents} in {horizon}
+                Active now{trend && ` · ${trend.totalIncidents} in ${horizon}`}
               </span>
               <strong>{globalRollup.activeIncidents}</strong>
             </div>
@@ -590,8 +548,8 @@ export function RegionalFleet({
             </div>
           </section>
 
-          <section className="global-intel-grid">
-            <div className="panel intel-card">
+          <section className={trend ? "global-intel-grid" : undefined}>
+            {trend && <div className="panel intel-card">
               <header className="intel-head">
                 <div className="panel-head-copy">
                   <h2 className="icon-heading">
@@ -644,12 +602,12 @@ export function RegionalFleet({
                   <span key={lbl}>{lbl}</span>
                 ))}
               </div>
-            </div>
+            </div>}
 
             <div className="panel intel-card">
               <header className="intel-head">
                 <div className="panel-head-copy">
-                  <h2>Incidents by root-cause family ({horizon})</h2>
+                  <h2>{trend ? `Incidents by root-cause family (${horizon})` : "Current fleet observations"}</h2>
                   <small>Aggregated across all authorized scale units</small>
                 </div>
               </header>
@@ -938,9 +896,9 @@ export function RegionalFleet({
       {visibleConnections.length ? (
         scaleView === "cards" ? (
           <div className="region-grid">
-            {visibleConnections.slice(start, start + PAGE_SIZE).map((connection) => (
+            {visiblePage.rows.map((connection) => (
               <ArchiveSummary
-                key={connection.name}
+                key={archiveKey(connection)}
                 connection={connection}
                 region={regions[connection.name]}
                 asOf={asOf}
@@ -1013,31 +971,7 @@ export function RegionalFleet({
         </p>
       )}
 
-      {visibleConnections.length > PAGE_SIZE && (
-        <footer className="table-foot">
-          <span>
-            {w.pages} {page + 1}
-          </span>
-          <div>
-            <button
-              type="button"
-              className="button"
-              disabled={!page}
-              onClick={() => setPage(page - 1)}
-            >
-              {w.prev}
-            </button>
-            <button
-              type="button"
-              className="button"
-              disabled={start + PAGE_SIZE >= visibleConnections.length}
-              onClick={() => setPage(page + 1)}
-            >
-              {w.next}
-            </button>
-          </div>
-        </footer>
-      )}
+      {visiblePage.controls}
     </>
   );
 }

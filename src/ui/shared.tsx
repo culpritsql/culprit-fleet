@@ -1,4 +1,5 @@
 import { AlertCircle, LoaderCircle } from "lucide-react";
+import type { QueryStat } from "./archiveTypes";
 import { getClockZone } from "./clock";
 import { w as words } from "./i18n";
 
@@ -130,14 +131,12 @@ const GAP_LABELS: Record<string, string> = {
     "Additional resources exist beyond the current evaluation budget.",
   "no-published-originals":
     "No published original captures matched this window.",
-  "no-published-analyses":
-    "No published derived analyses matched this window.",
+  "no-published-analyses": "No published derived analyses matched this window.",
   "more-published-analyses":
     "More published analyses are available on subsequent pages.",
   "publication-discovery":
     "Warehouse publication discovery reported partial coverage.",
-  "original-limit":
-    "Window reached the per-action original capture ceiling.",
+  "original-limit": "Window reached the per-action original capture ceiling.",
   "unsupported-original":
     "An original capture used an unsupported schema version.",
   "unplaced-native-clock":
@@ -150,8 +149,7 @@ const GAP_LABELS: Record<string, string> = {
     "A published analysis capture was only partially readable.",
   "no-native-intervals":
     "No native query-runtime intervals overlapped this window.",
-  "unqualified-scope":
-    "A capture lacked native compute-member qualification.",
+  "unqualified-scope": "A capture lacked native compute-member qualification.",
   "unknown-population":
     "Runtime population membership could not be established.",
   "incomplete-original": "An original workload capture was incomplete.",
@@ -172,10 +170,16 @@ const GAP_LABELS: Record<string, string> = {
 export function humanizeGap(kind: string): string {
   return (
     GAP_LABELS[kind] ??
-    kind
-      .replace(/-/g, " ")
-      .replace(/^\w/, (ch) => ch.toUpperCase())
+    kind.replace(/-/g, " ").replace(/^\w/, (ch) => ch.toUpperCase())
   );
+}
+
+/** Keep unmeasured waits visible without ranking them above a measured duration. */
+export function rankedWaits(query: QueryStat) {
+  return [...query.waits].sort((a, b) => {
+    if (a.wait_ms === null) return b.wait_ms === null ? 0 : 1;
+    return b.wait_ms === null ? -1 : b.wait_ms - a.wait_ms;
+  });
 }
 
 export function waitTone(category: string): string {
@@ -244,7 +248,10 @@ export function MicroMeter({
   const clamped = Math.max(0, Math.min(100, value));
   const level = clamped >= 85 ? "high" : clamped >= 65 ? "elevated" : "normal";
   return (
-    <span className={`micro-meter ${level}`} title={`${label}: ${Math.round(clamped)}%`}>
+    <span
+      className={`micro-meter ${level}`}
+      title={`${label}: ${Math.round(clamped)}%`}
+    >
       <span className="micro-meter-top">
         <small>{label}</small>
         <b>{Math.round(clamped)}%</b>

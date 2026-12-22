@@ -1,7 +1,6 @@
+import type { IncidentReadReport, WindowOriginal } from "./archiveTypes";
 import { useCallback } from "react";
 import { CheckCircle2, Database, Layers3, ShieldCheck } from "lucide-react";
-import type { IncidentReadReport } from "../../vendor/culprit/app/src/gen/IncidentReadReport";
-import type { WindowOriginal } from "../../vendor/culprit/app/src/gen/WindowOriginal";
 import {
   api,
   useRead,
@@ -44,9 +43,7 @@ export function Coverage({
             Complete reads
           </span>
           <strong>
-            {originals.length
-              ? `${completeCount} / ${originals.length}`
-              : "0"}
+            {originals.length ? `${completeCount} / ${originals.length}` : "0"}
           </strong>
         </div>
         <div className="metric">
@@ -84,10 +81,14 @@ export function Coverage({
               </thead>
               <tbody>
                 {originals.map((row, i) => {
-                  const label =
+                  const source =
                     typeof row.collection === "string"
                       ? row.collection
                       : row.collection.snapshot;
+                  const label =
+                    typeof source === "string"
+                      ? source
+                      : Object.values(source)[0];
                   const fMs =
                     row.native_clock.kind === "unknown"
                       ? startMs
@@ -119,7 +120,10 @@ export function Coverage({
                         </span>
                       </td>
                       <td>
-                        <div className="coverage-gantt-track" aria-hidden="true">
+                        <div
+                          className="coverage-gantt-track"
+                          aria-hidden="true"
+                        >
                           {widthPct > 0 && (
                             <i
                               style={{
@@ -193,7 +197,7 @@ export function WindowData({
           resource,
           window: { from: report.from, until: report.until },
           as_of: report.recorded_before,
-          view: "compatible-workload",
+          view: view === "workload" ? "query-history" : "compatible-workload",
           page_rows: window_page_rows,
           after: null,
         },
@@ -203,6 +207,7 @@ export function WindowData({
     [
       connection,
       resource,
+      view,
       report.from,
       report.until,
       report.recorded_before,
@@ -223,13 +228,19 @@ export function WindowData({
   const data = result.value;
   return (
     <>
-      <MissionTimeline
-        windowReport={data}
-        incidentReport={data.incidents}
-        range={report}
-      />
+      {view !== "workload" && (
+        <MissionTimeline
+          windowReport={data}
+          incidentReport={data.incidents}
+          range={report}
+        />
+      )}
       {view === "workload" ? (
-        <Workload workload={data.workload} range={report} />
+        <Workload
+          workload={data.workload}
+          range={report}
+          scope={{ connection, resource }}
+        />
       ) : view === "resources" ? (
         <ResourcesView data={data} />
       ) : (

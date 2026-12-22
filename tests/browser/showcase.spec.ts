@@ -53,7 +53,13 @@ for (const theme of ["light", "dark"] as const) {
         }),
       ).toBeVisible();
       await capture("investigation");
+      const history = page.waitForRequest(
+        (request) =>
+          request.url().endsWith("/api/archive/window") &&
+          request.postDataJSON()?.request?.view === "query-history",
+      );
       await page.getByRole("link", { name: "Workload", exact: true }).click();
+      const { window } = (await history).postDataJSON().request;
       await expect(
         page.getByRole("heading", { name: "Top SQL" }),
       ).toBeVisible();
@@ -75,22 +81,33 @@ for (const theme of ["light", "dark"] as const) {
       const chart = page
         .getByRole("slider", { name: "Selected interval" })
         .first();
-      await chart.focus();
-      await page.keyboard.press("ArrowRight");
-      await page.keyboard.press("Shift+ArrowRight");
       const bucket = workload.timeline!;
+      const first = bucket.starts.findIndex(
+        (_, i) =>
+          Date.parse(bucket.starts[i + 1] ?? bucket.end) > Date.parse(window.from),
+      );
+      expect(first).toBeGreaterThan(0);
       const selected = page
         .getByRole("link", { name: "Investigate interval" })
         .first();
-      const target = new URL(
-        (await selected.getAttribute("href"))!,
-        page.url(),
+      const targetUrl = async () =>
+        new URL((await selected.getAttribute("href"))!, page.url());
+      const initial = await targetUrl();
+      expect(Date.parse(initial.searchParams.get("from")!)).toBe(
+        Date.parse(window.from),
       );
+      expect(Date.parse(initial.searchParams.get("until")!)).toBe(
+        Date.parse(bucket.starts[first + 1]),
+      );
+      await chart.focus();
+      await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("Shift+ArrowRight");
+      const target = await targetUrl();
       expect(Date.parse(target.searchParams.get("from")!)).toBe(
-        Date.parse(bucket.starts[1]),
+        Date.parse(bucket.starts[first + 1]),
       );
       expect(Date.parse(target.searchParams.get("until")!)).toBe(
-        Date.parse(bucket.starts[3]),
+        Date.parse(bucket.starts[first + 3]),
       );
       expect(Date.parse(target.searchParams.get("asof")!)).toBe(
         Date.parse(around),

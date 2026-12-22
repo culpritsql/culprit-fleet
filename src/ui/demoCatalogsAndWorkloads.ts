@@ -1,3 +1,4 @@
+import type { PlanVariant, QueryStat, Workload } from "./archiveTypes";
 import { partial } from "../../vendor/culprit/app/src/test/fixtures";
 import type { ColumnInfo } from "../../vendor/culprit/app/src/gen/ColumnInfo";
 import type { Engine } from "../../vendor/culprit/app/src/gen/Engine";
@@ -7,11 +8,8 @@ import type { MissingIndex } from "../../vendor/culprit/app/src/gen/MissingIndex
 import type { NodeKind } from "../../vendor/culprit/app/src/gen/NodeKind";
 import type { Plan } from "../../vendor/culprit/app/src/gen/Plan";
 import type { PlanNode } from "../../vendor/culprit/app/src/gen/PlanNode";
-import type { PlanVariant } from "../../vendor/culprit/app/src/gen/PlanVariant";
 import type { PlanWarning } from "../../vendor/culprit/app/src/gen/PlanWarning";
-import type { QueryStat } from "../../vendor/culprit/app/src/gen/QueryStat";
 import type { TableStat } from "../../vendor/culprit/app/src/gen/TableStat";
-import type { Workload } from "../../vendor/culprit/app/src/gen/Workload";
 import type { SchemaCatalogData } from "./SchemaExplorer";
 
 const GIB = 1024 ** 3;
@@ -75,6 +73,7 @@ function makePlan(
   warnings: PlanWarning[] = [],
 ): Plan {
   return {
+    plan_version: 1,
     engine,
     kind: "actual",
     statement,
@@ -135,11 +134,6 @@ function makeTable(opts: {
     last_analyze: null,
     xid_age: null,
     storage: null,
-    mssql_full_text: null,
-    mssql_storage_configuration: null,
-    mssql_tracked_by_cdc: null,
-    mssql_temporal_configuration: null,
-    mssql_heap_configuration: null,
     partition_of: null,
     counters_since: null,
   });
@@ -198,8 +192,6 @@ function makeIndex(opts: {
           lock_escalations: 2,
         })
       : null,
-    mssql_columnstore: null,
-    mssql_configuration: null,
     created_at_latest: null,
     partition_of: null,
     opclasses: null,

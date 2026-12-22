@@ -1,3 +1,4 @@
+import type { IncidentReadReport } from "./archiveTypes";
 import { useMemo, useState } from "react";
 import {
   Activity,
@@ -7,7 +8,6 @@ import {
   History,
   ShieldAlert,
 } from "lucide-react";
-import type { IncidentReadReport } from "../../vendor/culprit/app/src/gen/IncidentReadReport";
 import type { WarehouseWindowReport } from "../../vendor/culprit/app/src/gen/WarehouseWindowReport";
 import type { DiagnosticEvidenceRef } from "../../vendor/culprit/app/src/gen/DiagnosticEvidenceRef";
 import type { PublishedResourceSelector, WarehouseConnectionRef } from "./api";

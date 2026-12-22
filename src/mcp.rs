@@ -6,8 +6,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::post,
 };
-use culprit_core::PublishedResourceSelector;
-use culprit_read::cancellation::CollectionCancellation;
+use culprit_protocol::PublishedResourceSelector;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -22,13 +21,6 @@ struct JsonRpcRequest {
     method: String,
     #[serde(default)]
     params: Value,
-}
-
-struct CancelOnDrop(CollectionCancellation);
-impl Drop for CancelOnDrop {
-    fn drop(&mut self) {
-        self.0.cancel();
-    }
 }
 
 pub fn routes() -> Router<WebState> {
@@ -504,29 +496,21 @@ async fn dispatch_tool_call(
             let Some(archive) = state.directory.archives.values().next() else {
                 return tool_error(id, "No archive available.");
             };
-            let owner = CancelOnDrop(CollectionCancellation::default());
-            let headers = BTreeMap::new();
             let p_a = archive
-                .reader
-                .dispatch(
-                    "POST",
+                .post(
                     "/api/plans/parse",
-                    &headers,
+                    None,
                     &serde_json::to_vec(&json!({ "text": plan_a_text })).unwrap_or_default(),
-                    &owner.0,
                 )
                 .await;
             if p_a.status != 200 {
                 return tool_error(id, &String::from_utf8_lossy(&p_a.body));
             }
             let p_b = archive
-                .reader
-                .dispatch(
-                    "POST",
+                .post(
                     "/api/plans/parse",
-                    &headers,
+                    None,
                     &serde_json::to_vec(&json!({ "text": plan_b_text })).unwrap_or_default(),
-                    &owner.0,
                 )
                 .await;
             if p_b.status != 200 {
@@ -559,12 +543,7 @@ async fn run_archive_dispatch(
     let Ok(bytes) = serde_json::to_vec(payload) else {
         return tool_error(id, "Failed to encode archive request.");
     };
-    let owner = CancelOnDrop(CollectionCancellation::default());
-    let forwarded = BTreeMap::new();
-    let res = archive
-        .reader
-        .dispatch("POST", path, &forwarded, &bytes, &owner.0)
-        .await;
+    let res = archive.post(path, None, &bytes).await;
     let body_text = String::from_utf8_lossy(&res.body).into_owned();
     if res.status >= 400 {
         return tool_error(id, &body_text);

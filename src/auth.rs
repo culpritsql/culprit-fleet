@@ -292,8 +292,8 @@ pub async fn session(State(auth): State<Arc<Auth>>, headers: HeaderMap) -> Json<
     Json(json!({
         "regions":regions, "saved_views_enabled":auth.config.metadata_db.is_some(),"access":access, "providers":providers,
         "read_defaults": {
-            "window_page_rows": culprit_core::DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS,
-            "artifact_chunk_chars": culprit_core::MAX_WAREHOUSE_ARTIFACT_CHUNK_CHARS
+            "window_page_rows": culprit_protocol::DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS,
+            "artifact_chunk_chars": culprit_protocol::MAX_WAREHOUSE_ARTIFACT_CHUNK_CHARS
         }
     }))
 }

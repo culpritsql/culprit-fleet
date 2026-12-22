@@ -12,26 +12,35 @@ const utcTime = new Intl.DateTimeFormat(undefined, {
   hourCycle: "h23",
 });
 
-function nativeBuckets(timeline: Timeline) {
+function nativeBuckets(timeline: Timeline, range: ArchiveRange) {
+  const from = Date.parse(range.from);
+  const until = Date.parse(range.until);
   return timeline.starts
     .map((start, index) => {
       const end = timeline.starts[index + 1] ?? timeline.end;
       const time = timeline.time_ms[index];
       const calls = timeline.executions[index];
-      return {
+      const interval = {
         start,
         end,
         from: Date.parse(start),
         until: Date.parse(end),
-        time,
-        calls,
-        unknown:
-          timeline.unknown?.[index] === true ||
-          !Number.isFinite(time) ||
-          !Number.isFinite(calls),
       };
+      if (
+        timeline.unknown?.[index] ||
+        time == null ||
+        calls == null ||
+        !Number.isFinite(time) ||
+        !Number.isFinite(calls)
+      ) {
+        return { ...interval, unknown: true } as const;
+      }
+      return { ...interval, time, calls, unknown: false } as const;
     })
-    .filter((bucket) => bucket.until > bucket.from);
+    // Keep counters for their native interval. Only the investigation link is clipped.
+    .filter(
+      (bucket) => Math.max(from, bucket.from) < Math.min(until, bucket.until),
+    );
 }
 
 type Bucket = ReturnType<typeof nativeBuckets>[number];
@@ -231,7 +240,7 @@ export function WorkloadTimeline({
   timeline: Timeline;
   range: ArchiveRange;
 }) {
-  const data = nativeBuckets(timeline);
+  const data = nativeBuckets(timeline, range);
   return data.length ? (
     <BucketChart
       key={data[0].start + "/" + data[data.length - 1].end + "/" + data.length}

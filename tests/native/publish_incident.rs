@@ -2,8 +2,16 @@
 //! S3 recovery and ClickHouse writer. Both endpoints belong to the disposable native test.
 use culprit_auth::{AccessKeyCredential, AccessKeyProvider};
 use culprit_blob_s3::{S3Config, S3Transport};
-use culprit_checks::Pipeline;
-use culprit_collector::{
+use culprit_core::analysis::pipeline_in;
+use culprit_evidence::{analytical::indexes::ProjectionIndexWriter, delivery::contract::Contract};
+use culprit_model::{Result, limits::OperationGuard};
+use culprit_protocol::{CollectionSubject, collector_fleet::ActivityPolicy};
+use culprit_store_clickhouse::{
+    catalog::SchemaCatalog,
+    client::{ClickHouseConfig, Credentials},
+    ingestion::{ClickHouseIngestor, WritePolicy},
+};
+use culprit_workspace::collector::{
     analytical::test_support::LocalCaptureFixture,
     delivery::{
         object_store::ObjectRecoveryStore,
@@ -14,29 +22,20 @@ use culprit_collector::{
     outbox::CompletedCaptureBudget,
     synthesis::{AutomaticSynthesis, SynthesisTurn},
 };
-use culprit_core::{
-    Result,
-    limits::OperationGuard,
-    telemetry::{ActivityPolicy, CollectionSubject},
-};
-use culprit_engine::ChecksSynthesizer;
-use culprit_evidence::{analytical::test_support, delivery::contract::Contract};
-use culprit_read::cancellation::CollectionCancellation;
-use culprit_store_clickhouse::{
-    catalog::SchemaCatalog,
-    client::{ClickHouseConfig, Credentials},
-    ingestion::{ClickHouseIngestor, WritePolicy},
+use culprit_workspace::{
+    ChecksSynthesizer,
+    fixture_admission::{cases::BlockingCase, recorded::blocking_evidence},
 };
 use std::{env, error::Error, sync::Arc, time::Duration};
-use zeroize::Zeroizing;
+use tokio_util::sync::CancellationToken;
 
 struct DisposableKeys;
 #[async_trait::async_trait]
 impl AccessKeyProvider for DisposableKeys {
     async fn access_keys(&self) -> Result<AccessKeyCredential> {
         Ok(AccessKeyCredential {
-            key_id: Zeroizing::new("fixture-access-key".into()),
-            secret_key: Zeroizing::new("fixture-secret-key".into()),
+            key_id: "fixture-access-key".into(),
+            secret_key: "fixture-secret-key".into(),
             session_token: None,
             expires_at: None,
         })
@@ -47,10 +46,18 @@ fn loopback(variable: &str) -> std::result::Result<String, Box<dyn Error>> {
     Ok(format!("http://127.0.0.1:{port}"))
 }
 async fn incident_captures() -> std::result::Result<LocalCaptureFixture, Box<dyn Error>> {
-    let analyzer =
-        ChecksSynthesizer::new(Arc::new(Pipeline::builtin()), "native-browser-acceptance")?;
-    let automatic = AutomaticSynthesis::new(Arc::new(analyzer), CompletedCaptureBudget::default())?;
-    let (source, records) = test_support::blocking_evidence(test_support::BlockingCase::Matched);
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
+    let analyzer = ChecksSynthesizer::new_in(
+        Arc::new(pipeline_in(&[], &roster)),
+        "native-browser-acceptance",
+        roster.clone(),
+    )?;
+    let automatic = AutomaticSynthesis::new_in(
+        Arc::new(analyzer),
+        CompletedCaptureBudget::default(),
+        roster,
+    )?;
+    let (source, records) = blocking_evidence(BlockingCase::Matched);
     let mut captured =
         LocalCaptureFixture::with_automatic_synthesis(source, records, &automatic).await;
     let outbox = captured
@@ -62,8 +69,7 @@ async fn incident_captures() -> std::result::Result<LocalCaptureFixture, Box<dyn
         CollectionSubject::Database,
         ActivityPolicy::default(),
     )?;
-    let count =
-        analyze_pending(outbox, &policy, &CollectionCancellation::default(), 8, None).await?;
+    let count = analyze_pending(outbox, &policy, &CancellationToken::new(), 8, None).await?;
     if count == 0 {
         return Err("collector received no activity capture".into());
     }
@@ -87,10 +93,7 @@ async fn main() -> std::result::Result<(), Box<dyn Error>> {
         .await
         .map_err(|e| format!("seal and analyze original: {e:?}"))?;
     let outbox = captured.outbox.as_ref().expect("sealed fixture");
-    let credentials = Credentials::new(
-        "culprit_fixture".into(),
-        Zeroizing::new("owned-fixture-password".into()),
-    )?;
+    let credentials = Credentials::new("culprit_fixture".into(), "owned-fixture-password".into())?;
     let ingestion = Arc::new(ClickHouseIngestor::new(
         ClickHouseConfig {
             endpoint: loopback("CULPRIT_TEST_CLICKHOUSE_PORT")?,
@@ -122,13 +125,16 @@ async fn main() -> std::result::Result<(), Box<dyn Error>> {
         .await
         .map_err(|e| format!("acquire recovery owner: {e:?}"))?;
     let spool = tempfile::tempdir()?;
-    let sink = culprit_store_clickhouse::sink::new(
+    let sink = culprit_workspace::collector::analytical::sink::AnalyticalSink::new(
         contract.clone(),
         store.clone(),
-        s3,
-        ingestion,
-        client,
+        Arc::new(ProjectionIndexWriter::new(s3)),
+        Arc::new(culprit_store_clickhouse::sink::ClickHouseStore::new(
+            client, ingestion,
+        )?),
         spool.path(),
+        Arc::new(culprit_core::evidence::NativePublication),
+        culprit_core::evidence::publication_input,
     )?;
     let mut status = outbox.status(32, None).await?;
     if status.next_cursor.is_some() || status.entries.len() < 3 {

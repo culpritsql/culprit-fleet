@@ -1,3 +1,4 @@
+import type { BlockNode } from "./archiveTypes";
 import { lazy, Suspense, useMemo, useState } from "react";
 import {
   Activity,
@@ -14,7 +15,6 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import type { WarehouseWindowReport } from "../../vendor/culprit/app/src/gen/WarehouseWindowReport";
-import type { BlockNode } from "../../vendor/culprit/app/src/gen/BlockNode";
 import { pct, quantity, shortTime, stamp, waitTone } from "./shared";
 import { useTheme } from "./themes";
 import { w } from "./i18n";
@@ -861,40 +861,43 @@ export function ResourcesView({ data }: { data: WarehouseWindowReport }) {
       )}
 
       {jobPoints.length > 0 && (() => {
-        const latestJobs = jobPoints[jobPoints.length - 1]!.report;
+        const latestJobs = jobPoints[jobPoints.length - 1]!.section;
         return (
           <section className="panel">
             <header className="panel-head">
               <div className="panel-head-copy">
                 <h2 className="icon-heading">
                   <CalendarClock size={18} />
-                  {latestJobs.title || "Scheduled & background jobs"}
+                  {latestJobs.header.title.text || "Scheduled & background jobs"}
                 </h2>
-                <small>{latestJobs.summary}</small>
+                <small>
+                  {latestJobs.header.status}
+                  {latestJobs.header.observed_rows != null &&
+                    ` · ${latestJobs.header.observed_rows} observed`}
+                </small>
+                {latestJobs.header.limitations.map((limitation, index) => (
+                  <small key={index}>{limitation.text}</small>
+                ))}
               </div>
             </header>
             <div className="ops-cards-grid">
-              {latestJobs.entries.map((job) => {
-                const failed = job.metrics.some(
-                  (m) => m.text?.toLowerCase() === "failed",
-                );
+              {latestJobs.rows.map((job) => {
+                const failed = job.state === "failed";
                 return (
                   <div
                     key={job.observation_key}
                     className={`ops-subcard ${failed ? "ops-subcard-danger" : ""}`}
                   >
                     <div className="ops-subcard-top">
-                      <strong>{job.title}</strong>
-                      <span
-                        className={
-                          failed ? "status danger" : "status observed"
-                        }
-                      >
-                        <i />
-                        {failed ? "Failed" : "Succeeded"}
-                      </span>
+                      <strong>{job.entry.title.text}</strong>
+                      {job.state && (
+                        <span className={failed ? "status danger" : "status observed"}>
+                          <i />
+                          {job.state[0]!.toUpperCase() + job.state.slice(1)}
+                        </span>
+                      )}
                     </div>
-                    <p>{job.explanation}</p>
+                    <p>{job.entry.explanation.text}</p>
                     {job.metrics.length > 0 && (
                       <div className="diag-metrics-row">
                         {job.metrics.map((m, mIdx) => (

@@ -37,11 +37,14 @@ export function isSampleEstate(
   const list: readonly WarehouseConnectionRef[] = Array.isArray(connections)
     ? connections
     : [connections as WarehouseConnectionRef];
-  return list.some(
-    (c) =>
-      c.name === "Demo estate" ||
-      (c.name === "eu-production" && c.revision === "e".repeat(64)) ||
-      (c.name === "jp-production" && c.revision === "f".repeat(64)),
+  return (
+    list.length > 0 &&
+    list.every(
+      (c) =>
+        (c.name === "Demo estate" && c.revision === "d".repeat(64)) ||
+        (c.name === "eu-production" && c.revision === "e".repeat(64)) ||
+        (c.name === "jp-production" && c.revision === "f".repeat(64)),
+    )
   );
 }
 
@@ -49,6 +52,11 @@ export function fleetNowIso(
   connections: WarehouseConnectionRef | readonly WarehouseConnectionRef[],
 ): string {
   return isSampleEstate(connections) ? DEMO_NOW_ISO : new Date().toISOString();
+}
+
+/** A saved archive can be replaced under the same name. Remount any state tied to its revision. */
+export function archiveKey(connection: WarehouseConnectionRef) {
+  return JSON.stringify([connection.name, connection.revision]);
 }
 
 export type ArchiveScope = {
@@ -139,7 +147,7 @@ async function request<T>(
   return response.json() as Promise<T>;
 }
 
-const transport = <T,>(
+const transport = <T>(
   method: "GET" | "POST",
   path: string,
   body?: unknown,

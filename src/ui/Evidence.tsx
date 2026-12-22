@@ -1,48 +1,29 @@
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import type { DiagnosticEvidenceRef } from "../../vendor/culprit/app/src/gen/DiagnosticEvidenceRef";
 import type { WarehouseArtifactTextRead } from "../../vendor/culprit/app/src/gen/WarehouseArtifactTextRead";
-import {
-  api,
-  useRead,
-  useReadDefaults,
-  type WarehouseConnectionRef,
-  type PublishedResourceSelector,
-} from "./api";
+import { useReadDefaults, type ArchiveScope } from "./api";
+import { useArtifacts } from "./artifacts";
 import { ExportEvidence } from "./ExportEvidence";
 import { CapturedPlan } from "./CapturedPlan";
 import { StateMessage, stamp } from "./shared";
 import { w } from "./i18n";
-type Archive = {
-  connection: WarehouseConnectionRef;
-  resource: PublishedResourceSelector;
-};
 export function Evidence({
   connection,
   resource,
   reference,
-}: { reference: DiagnosticEvidenceRef } & Archive) {
+}: { reference: DiagnosticEvidenceRef } & ArchiveScope) {
   const { artifact_chunk_chars: chunkChars } = useReadDefaults();
   const [fullPayloads, setFullPayloads] = useState(false);
   const [textRead, setTextRead] = useState<WarehouseArtifactTextRead>({
     kind: "inventory",
     chunk_chars: chunkChars,
   });
-  const load = useCallback(
-    (signal: AbortSignal) =>
-      api.artifacts(
-        connection,
-        {
-          resource,
-          references: [reference],
-          full_payloads: fullPayloads,
-          text: textRead,
-          expected_sql_sha256: null,
-        },
-        signal,
-      ),
-    [connection, resource, reference, fullPayloads, textRead],
+  const result = useArtifacts(
+    { connection, resource },
+    reference,
+    textRead,
+    fullPayloads,
   );
-  const result = useRead(load);
   if (result.status !== "ready")
     return (
       <StateMessage

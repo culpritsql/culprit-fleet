@@ -1,3 +1,4 @@
+import type { IncidentReadReport } from "./archiveTypes";
 import { useCallback, useMemo, useState } from "react";
 import {
   CheckCircle2,
@@ -9,7 +10,6 @@ import {
   SlidersHorizontal,
   TableProperties,
 } from "lucide-react";
-import type { IncidentReadReport } from "../../vendor/culprit/app/src/gen/IncidentReadReport";
 import type { PublishedResourceCursor } from "../../vendor/culprit/app/src/gen/PublishedResourceCursor";
 import type { Category } from "../../vendor/culprit/app/src/gen/Category";
 import type { EventKind } from "../../vendor/culprit/app/src/gen/EventKind";

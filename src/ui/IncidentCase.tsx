@@ -1,3 +1,4 @@
+import type { BlockNode, DerivedIncident, DerivedIncidentQuery, QueryStat } from "./archiveTypes";
 import { lazy, Suspense, useMemo, useState } from "react";
 import {
   ArrowUpRight,
@@ -17,12 +18,8 @@ import {
   Users,
   Wrench,
 } from "lucide-react";
-import type { BlockNode } from "../../vendor/culprit/app/src/gen/BlockNode";
-import type { DerivedIncident } from "../../vendor/culprit/app/src/gen/DerivedIncident";
-import type { DerivedIncidentQuery } from "../../vendor/culprit/app/src/gen/DerivedIncidentQuery";
 import type { DiagnosticEvidenceRef } from "../../vendor/culprit/app/src/gen/DiagnosticEvidenceRef";
 import type { Engine } from "../../vendor/culprit/app/src/gen/Engine";
-import type { QueryStat } from "../../vendor/culprit/app/src/gen/QueryStat";
 import type { WarehouseWindowReport } from "../../vendor/culprit/app/src/gen/WarehouseWindowReport";
 import type { ArchiveScope as Archive } from "./api";
 import { Evidence } from "./Evidence";

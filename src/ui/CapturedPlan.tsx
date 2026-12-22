@@ -1,6 +1,6 @@
+import type { QueryStat } from "./archiveTypes";
 import { lazy, Suspense, useState } from "react";
 import type { Plan } from "../../vendor/culprit/app/src/gen/Plan";
-import type { QueryStat } from "../../vendor/culprit/app/src/gen/QueryStat";
 import { useTheme } from "./themes";
 import { useLocale, w } from "./i18n";
 

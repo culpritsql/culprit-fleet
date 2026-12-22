@@ -1,5 +1,5 @@
 use crate::config::{Grant, Permission};
-use culprit_core::PublishedResourceSelector;
+use culprit_protocol::PublishedResourceSelector;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;

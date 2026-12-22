@@ -78,6 +78,14 @@ docker run --rm -p 127.0.0.1:8080:8080 \
 
 Full configuration for Microsoft Entra ID / OIDC role mapping, per-database grants, ClickHouse/ADX credentials, and Ingress TLS: **[docs/self-hosting.md](docs/self-hosting.md)**.
 
+### Find expensive queries and plans
+
+Open a database and select **Workload**. Fleet asks the archive for the last two hours of query history unless you selected a range or opened a specific incident. Check the observed interval above **Top SQL**. SQL Server publishes closed Query Store intervals, so the latest activity can be newer than the latest workload. A partial overlap includes the whole native interval.
+
+Rank by CPU, duration or logical reads. Search and ranking cover all returned statements in each population. Select a row to inspect its SQL and measured plan variants. For a large result Fleet requests the selected plan separately and checks its original record and capture before displaying it. **Read full original** requests recovery storage explicitly when only a preview is available.
+
+The collector can publish execution and wait counts while definitions are still being collected. Check coverage when a statement has no plan. For an archive input limit, narrow the range. No operation on this screen connects to the monitored database.
+
 ---
 
 ## 3. Connect Coding Agents (MCP)

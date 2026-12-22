@@ -1,3 +1,4 @@
+import type { IncidentReadReport } from "./archiveTypes";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Activity,
@@ -9,7 +10,6 @@ import {
   ZoomIn,
 } from "lucide-react";
 import type { WarehouseWindowReport } from "../../vendor/culprit/app/src/gen/WarehouseWindowReport";
-import type { IncidentReadReport } from "../../vendor/culprit/app/src/gen/IncidentReadReport";
 import {
   navigate,
   rangeUrl,

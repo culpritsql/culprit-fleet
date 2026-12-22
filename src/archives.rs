@@ -7,17 +7,21 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use culprit_archive_web::{ArchiveWebApp, MAX_CONCURRENT_REQUESTS, MAX_HTTP_BODY_BYTES};
-use culprit_core::{PublishedResourceSelector, WarehouseConnectionInfo, WarehouseConnectionRef};
-use culprit_engine::evidence::{EvidenceConfig, EvidenceRuntime};
-use culprit_read::cancellation::CollectionCancellation;
+use culprit_archive_web::{
+    ArchiveApi, EvidenceConfig, HttpResponse, MAX_CONCURRENT_REQUESTS, MAX_HTTP_BODY_BYTES,
+    evidence_runtime,
+};
+use culprit_protocol::{
+    PublishedResourceSelector, WarehouseConnectionInfo, WarehouseConnectionRef,
+};
 use serde::Deserialize;
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::Semaphore;
+use tokio_util::sync::CancellationToken;
 
 pub(crate) struct Archive {
     pub(crate) info: WarehouseConnectionInfo,
-    pub(crate) reader: ArchiveWebApp,
+    reader: ArchiveApi,
 }
 pub struct ArchiveDirectory {
     pub(crate) archives: BTreeMap<String, Archive>,
@@ -27,12 +31,13 @@ pub struct ArchiveDirectory {
 impl ArchiveDirectory {
     pub fn open(configs: &[ArchiveConfig]) -> Result<Self, Box<dyn std::error::Error>> {
         let mut archives = BTreeMap::new();
-        let runtime = EvidenceRuntime::default();
+        let roster = Arc::new(culprit_portable_roster::builtin_roster());
+        let runtime = evidence_runtime(roster.clone());
         for config in configs {
             let evidence = EvidenceConfig::from_file(&config.evidence_config)?;
-            let info = ArchiveWebApp::connection_info_from_config(&config.name, &evidence)?;
+            let info = ArchiveApi::connection_info_from_config(&config.name, &evidence, &runtime)?;
             let service = Arc::new(runtime.evidence(&evidence)?);
-            let reader = ArchiveWebApp::new(info.clone(), service.clone(), service, None, None);
+            let reader = ArchiveApi::new(info.clone(), service.clone(), service, roster.clone());
             archives.insert(config.name.clone(), Archive { info, reader });
         }
         Ok(Self {
@@ -124,10 +129,31 @@ const DENIED: Failure = (
     "You do not have access to this archive or resource.",
 );
 const INVALID: Failure = (StatusCode::BAD_REQUEST, "Invalid archive request.");
-struct ReadGuard(CollectionCancellation);
-impl Drop for ReadGuard {
-    fn drop(&mut self) {
-        self.0.cancel();
+
+impl Archive {
+    /// Share request lifetime and cancellation between the HTTP and MCP adapters.
+    pub(crate) async fn post(
+        &self,
+        path: &str,
+        language: Option<&str>,
+        body: &[u8],
+    ) -> HttpResponse {
+        let cancellation = CancellationToken::new();
+        let _cancel_on_drop = cancellation.clone().drop_guard();
+        self.reader
+            .dispatch("POST", path, language, body, &cancellation)
+            .await
+    }
+
+    async fn respond(&self, path: &str, headers: &HeaderMap, body: &[u8]) -> Response {
+        let language = headers.get("x-culprit-lang").and_then(|v| v.to_str().ok());
+        let result = self.post(path, language, body).await;
+        (
+            StatusCode::from_u16(result.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            [(header::CONTENT_TYPE, result.content_type)],
+            result.body,
+        )
+            .into_response()
     }
 }
 
@@ -198,27 +224,9 @@ async fn read(
         return Err(DENIED);
     }
     let archive = archive.ok_or(DENIED)?;
-    let owner = ReadGuard(CollectionCancellation::default());
-    let mut forwarded = BTreeMap::new();
-    if let Some(language) = headers.get("x-culprit-lang").and_then(|v| v.to_str().ok()) {
-        forwarded.insert("x-culprit-lang".into(), language.into());
-    }
-    let result = archive
-        .reader
-        .dispatch(
-            "POST",
-            &format!("/api/archive/{upstream}"),
-            &forwarded,
-            &body,
-            &owner.0,
-        )
-        .await;
-    Ok((
-        StatusCode::from_u16(result.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-        [(header::CONTENT_TYPE, result.content_type)],
-        result.body,
-    )
-        .into_response())
+    Ok(archive
+        .respond(&format!("/api/archive/{upstream}"), &headers, &body)
+        .await)
 }
 
 async fn plan_operation(
@@ -247,25 +255,7 @@ async fn plan_operation(
         .try_acquire()
         .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "Archive is busy."))?;
     let archive = state.directory.archives.values().next().ok_or(DENIED)?;
-    let owner = ReadGuard(CollectionCancellation::default());
-    let mut forwarded = BTreeMap::new();
-    if let Some(language) = headers.get("x-culprit-lang").and_then(|v| v.to_str().ok()) {
-        forwarded.insert("x-culprit-lang".into(), language.into());
-    }
-    let result = archive
-        .reader
-        .dispatch(
-            "POST",
-            &format!("/api/plans/{operation}"),
-            &forwarded,
-            &body,
-            &owner.0,
-        )
-        .await;
-    Ok((
-        StatusCode::from_u16(result.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-        [(header::CONTENT_TYPE, result.content_type)],
-        result.body,
-    )
-        .into_response())
+    Ok(archive
+        .respond(&format!("/api/plans/{operation}"), &headers, &body)
+        .await)
 }

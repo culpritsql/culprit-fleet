@@ -75,10 +75,14 @@ test("multi-theme switcher, clean routing, scroll stability, telemetry, schema/o
 
   // Open Checkout -> verify 2AM DRI Triage: Situation Banner, Pool/Sibling Pill, Caller Attribution, 1-Click Plan Drawer, and Correlation Strip
   await page.getByRole("link", { name: "Checkout", exact: true }).click();
-  await expect(page).toHaveURL(/\/archives\/Demo%20estate\/investigate\/incident/);
+  await expect(page).toHaveURL(
+    /\/archives\/Demo%20estate\/investigate\/incident/,
+  );
   await expect(page.getByText("RECOVERED · ROOT CAUSE RETAINED")).toBeVisible();
   await expect(page.getByText("pool-commerce · 2 DBs")).toBeVisible();
-  await expect(page.getByRole("link", { name: /Sibling Ledger: 1 active/ })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: /Sibling Ledger: 1 active/ }),
+  ).toBeVisible();
   await expect(page.getByText("payment-worker", { exact: true })).toBeVisible();
   await expect(page.getByText("checkout-api", { exact: true })).toBeVisible();
 
@@ -91,7 +95,9 @@ test("multi-theme switcher, clean routing, scroll stability, telemetry, schema/o
     .getByRole("button", { name: /Inspect SQL & execution plan/ })
     .first()
     .click();
-  const triageDrawer = page.getByRole("dialog", { name: "Statement inspector" });
+  const triageDrawer = page.getByRole("dialog", {
+    name: "Statement inspector",
+  });
   await expect(triageDrawer).toBeVisible();
   await triageDrawer
     .getByRole("button", { name: "Close statement inspector" })
@@ -103,13 +109,18 @@ test("multi-theme switcher, clean routing, scroll stability, telemetry, schema/o
   });
   await expect(corrStrip).toBeVisible();
   const boxBefore = await corrStrip.boundingBox();
-  await corrStrip.locator(".corr-track").first().hover({ position: { x: 180, y: 20 } });
+  await corrStrip
+    .locator(".corr-track")
+    .first()
+    .hover({ position: { x: 180, y: 20 } });
   const boxHover = await corrStrip.boundingBox();
   expect(boxHover?.height).toBe(boxBefore?.height);
 
   // Resources & waits -> CPU/Memory + Blocking chain + Deadlocks
   await page.getByRole("link", { name: "Resources & waits" }).click();
-  await expect(page).toHaveURL(/\/archives\/Demo%20estate\/investigate\/resources/);
+  await expect(page).toHaveURL(
+    /\/archives\/Demo%20estate\/investigate\/resources/,
+  );
   await expect(
     page.getByText("CPU utilization", { exact: true }),
   ).toBeVisible();
@@ -124,7 +135,9 @@ test("multi-theme switcher, clean routing, scroll stability, telemetry, schema/o
     page.getByRole("heading", { name: /Captured deadlock graphs/ }),
   ).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: /SQL Server database & tempdb file capacity/ }),
+    page.getByRole("heading", {
+      name: /SQL Server database & tempdb file capacity/,
+    }),
   ).toBeVisible();
   await expect(
     page.getByRole("heading", { name: /SQL Server memory clerks/ }),
@@ -140,40 +153,42 @@ test("multi-theme switcher, clean routing, scroll stability, telemetry, schema/o
   ).toBeVisible();
 
   // Verify unified Schema & advisors hub has rich catalog + all findings + inline filter pills
-  await page.getByRole("link", { name: "Schema & advisors", exact: true }).click();
-  await expect(page).toHaveURL(/\/archives\/Demo%20estate\/investigate\/schema/);
+  await page
+    .getByRole("link", { name: "Schema & advisors", exact: true })
+    .click();
+  await expect(page).toHaveURL(
+    /\/archives\/Demo%20estate\/investigate\/schema/,
+  );
   await expect(
     page.getByRole("heading", { name: "Schema & index catalog" }),
   ).toBeVisible();
-  await expect(page.getByText("ix_customers_email", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("ix_customers_email", { exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: /^Indexes \(/ }).click();
   await expect(
     page.getByText("ix_payment_events_legacy_webhook", { exact: true }),
   ).toBeVisible();
-  await expect(
-    page.getByText(/Key lookup on shop\.customers/),
-  ).toBeVisible();
-  await expect(
-    page.getByText(/READ_COMMITTED_SNAPSHOT is OFF/),
-  ).toBeVisible();
+  await expect(page.getByText(/Key lookup on shop\.customers/)).toBeVisible();
+  await expect(page.getByText(/READ_COMMITTED_SNAPSHOT is OFF/)).toBeVisible();
   await page.getByRole("button", { name: /^Operations & config/ }).click();
-  await expect(
-    page.getByText(/READ_COMMITTED_SNAPSHOT is OFF/),
-  ).toBeVisible();
+  await expect(page.getByText(/READ_COMMITTED_SNAPSHOT is OFF/)).toBeVisible();
 
   // Workload -> Top SQL -> Rank by CPU + Slide-Over Query Inspector Drawer (<PlanDiffViewer>)
   await page.getByRole("link", { name: "Workload", exact: true }).click();
   await page.getByRole("button", { name: "CPU (ms)" }).click();
   await page
     .getByRole("row")
-    .filter({ hasText: "2 plans" })
+    .filter({ has: page.getByTitle("Compare plans", { exact: true }) })
     .locator(".statement-toggle")
     .click();
   const drawer = page.getByRole("dialog", {
     name: "Statement inspector",
   });
   await expect(drawer).toBeVisible();
-  expect(await page.evaluate(() => document.body.style.overflow)).toBe("hidden");
+  expect(await page.evaluate(() => document.body.style.overflow)).toBe(
+    "hidden",
+  );
   await expect(drawer.locator(".drawer-tabs")).toHaveCount(0);
   await expect(
     drawer.getByRole("heading", { name: "Recorded waits" }),
@@ -186,12 +201,18 @@ test("multi-theme switcher, clean routing, scroll stability, telemetry, schema/o
   await expect(drawer.locator(".drawer-plan-stage svg").first()).toBeVisible();
   await drawer.getByRole("button", { name: "Compare plans" }).first().click();
   await expect(drawer.getByText(/higher estimated cost/i)).toBeVisible();
-  await drawer.getByRole("button", { name: "Close statement inspector" }).click();
+  await drawer
+    .getByRole("button", { name: "Close statement inspector" })
+    .click();
   await expect(drawer).toHaveCount(0);
-  expect(await page.evaluate(() => document.body.style.overflow)).not.toBe("hidden");
+  expect(await page.evaluate(() => document.body.style.overflow)).not.toBe(
+    "hidden",
+  );
 
   // Verify MCP Coding Agent modal portals outside sticky header, has NO internal security banner, + live JSON-RPC tester
-  await page.getByRole("button", { name: "Connect coding agent via MCP" }).click();
+  await page
+    .getByRole("button", { name: "Connect coding agent via MCP" })
+    .click();
   const topHeaderBox = await page.locator("header.top").boundingBox();
   expect(topHeaderBox?.height).toBeLessThanOrEqual(68);
   const mcpDialog = page.getByRole("dialog", {
@@ -204,7 +225,9 @@ test("multi-theme switcher, clean routing, scroll stability, telemetry, schema/o
   expect(mcpBox?.width).toBeGreaterThanOrEqual(500);
   await mcpDialog.getByRole("button", { name: "Live Tester" }).click();
   await mcpDialog.getByRole("button", { name: "Run tools/list" }).click();
-  await expect(mcpDialog.getByText(/"name": "investigate_incident"/)).toBeVisible();
+  await expect(
+    mcpDialog.getByText(/"name": "investigate_incident"/),
+  ).toBeVisible();
   await mcpDialog.getByRole("button", { name: "Close MCP modal" }).click();
   await expect(mcpDialog).toHaveCount(0);
 
@@ -221,25 +244,33 @@ test("multi-theme switcher, clean routing, scroll stability, telemetry, schema/o
     }),
   ).toBeVisible();
   await expect(page.getByText("ONGOING INCIDENT")).toBeVisible();
-  await page.getByRole("link", { name: "Schema & advisors", exact: true }).click();
+  await page
+    .getByRole("link", { name: "Schema & advisors", exact: true })
+    .click();
   await expect(
     page.getByRole("heading", { name: "Schema & index catalog" }),
   ).toBeVisible();
-  await expect(page.getByText("order_items_pkey", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("order_items_pkey", { exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByText(/Unindexed filter & foreign key on public\.order_items/),
   ).toBeVisible();
   await page.getByRole("link", { name: "Workload", exact: true }).click();
   await page
     .getByRole("row")
-    .filter({ hasText: "2 plans" })
+    .filter({ has: page.getByTitle("Compare plans", { exact: true }) })
     .first()
     .locator(".statement-toggle")
     .click();
   const pgDrawer = page.getByRole("dialog", { name: "Statement inspector" });
   await expect(pgDrawer).toBeVisible();
-  await expect(pgDrawer.locator(".drawer-plan-stage svg").first()).toBeVisible();
-  await pgDrawer.getByRole("button", { name: "Close statement inspector" }).click();
+  await expect(
+    pgDrawer.locator(".drawer-plan-stage svg").first(),
+  ).toBeVisible();
+  await pgDrawer
+    .getByRole("button", { name: "Close statement inspector" })
+    .click();
 
   // Healthy zero-incident database (Catalog) auto-shows posture + published findings
   await page.getByRole("button", { name: "Quick jump" }).click();
@@ -251,7 +282,9 @@ test("multi-theme switcher, clean routing, scroll stability, telemetry, schema/o
   await expect(
     page.getByText(/Unused index idx_sku_prices_old_promo/),
   ).toBeVisible();
-  await page.getByRole("link", { name: "Schema & advisors", exact: true }).click();
+  await page
+    .getByRole("link", { name: "Schema & advisors", exact: true })
+    .click();
   await expect(
     page.getByText("idx_products_attributes_gin", { exact: true }),
   ).toBeVisible();
@@ -301,7 +334,9 @@ test("all 9 languages and ecosystem MIT footer work end to end", async ({
 
   const footer = page.locator("footer.fleet-footer");
   await expect(footer).toBeVisible();
-  await expect(footer.getByText("Free & Open Source · MIT License")).toBeVisible();
+  await expect(
+    footer.getByText("Free & Open Source · MIT License"),
+  ).toBeVisible();
   await expect(
     footer.getByRole("link", { name: "Culprit SQL", exact: true }),
   ).toHaveAttribute("href", "https://culpritsql.com/");

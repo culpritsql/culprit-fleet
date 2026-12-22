@@ -2389,11 +2389,6 @@ pre {
   white-space: nowrap;
 }
 
-.workload-table td.is-sorted-col {
-  font-weight: 620;
-  color: var(--ink);
-}
-
 .workload-table .stmt-cell {
   white-space: normal;
   padding-block: 11px;

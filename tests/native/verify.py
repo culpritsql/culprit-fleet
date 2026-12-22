@@ -76,7 +76,7 @@ def archive_config(directory, ports, pipeline, prefix, reader):
 def clickhouse_archive(stores, directory, binary, region, *, publish_incident=False):
     ports = {**stores.enter_context(load_fixture("s3")()),
              **stores.enter_context(load_fixture("clickhouse")())}
-    run_test(binary, "tests::s3_recovery_clickhouse_delivery_and_restart", ports)
+    run_test(binary, "adapter_conformance::s3::s3_recovery_clickhouse_delivery_and_restart", ports)
     pipeline, prefix = "s3-clickhouse", "pipeline/shard"
     if publish_incident:
         subprocess.run([ROOT / "target/debug/examples/publish-incident-fixture"], cwd=ROOT,
@@ -141,7 +141,7 @@ def main():
     subprocess.run(["cargo", "build", "--locked", "--bin", "culprit-fleet"], cwd=ROOT, check=True)
     if not azure_archive:
         subprocess.run(["cargo", "build", "--locked", "--example", "publish-incident-fixture"], cwd=ROOT, check=True)
-    binary = test_binary("culprit-blob-s3")
+    binary = test_binary("culprit-workspace", integration="all", features=("adapter-conformance",))
     with ExitStack() as owned:
         directory = Path(owned.enter_context(tempfile.TemporaryDirectory(prefix="culprit-web-regions-")))
         eu_stores = owned.enter_context(ExitStack())

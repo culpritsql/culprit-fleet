@@ -176,9 +176,20 @@ export function sectionUrl(section: Section): string {
 }
 
 export type ArchiveRange = Pick<
-  import("../../vendor/culprit/app/src/gen/IncidentReadReport").IncidentReadReport,
+  import("./archiveTypes").IncidentReadReport,
   "from" | "until" | "recorded_before"
 >;
+
+const WORKLOAD_LOOKBACK_MS = 2 * 60 * 60 * 1_000;
+
+/** Include closed history during the next collection cycle. Publication time stays independent. */
+export function defaultWorkloadRange({ until, recorded_before }: ArchiveRange): ArchiveRange {
+  return {
+    from: new Date(Date.parse(until) - WORKLOAD_LOOKBACK_MS).toISOString(),
+    until,
+    recorded_before,
+  };
+}
 
 export function getRange(
   params: URLSearchParams,

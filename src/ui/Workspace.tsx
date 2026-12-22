@@ -4,6 +4,7 @@ import { ChevronRight, Globe2 } from "lucide-react";
 import type { WarehouseFleetRow } from "../../vendor/culprit/app/src/gen/WarehouseFleetRow";
 import {
   api,
+  archiveKey,
   ExportAccess,
   isDemoMode,
   useRead,
@@ -141,7 +142,7 @@ export function Workspace({
     if (!connection) return null;
     const hit = knownResources.find(
       (r) =>
-        r.archive.name === connection.name &&
+        archiveKey(r.archive) === archiveKey(connection) &&
         r.selector.namespace_id === resource.namespace_id &&
         r.selector.database === resource.database,
     );
@@ -150,7 +151,7 @@ export function Workspace({
         ? knownResources
             .filter(
               (r) =>
-                r.archive.name === connection.name &&
+                archiveKey(r.archive) === archiveKey(connection) &&
                 r.sharedGroup?.member_id === hit.sharedGroup?.member_id &&
                 (r.selector.namespace_id !== resource.namespace_id ||
                   r.selector.database !== resource.database),
@@ -302,6 +303,13 @@ export function Workspace({
       </nav>
       {investigating ? (
         <Incident
+          key={JSON.stringify([
+            archiveKey(connection),
+            resource,
+            around,
+            selectedRange,
+            params.get("incident"),
+          ])}
           connection={connection}
           resource={resource}
           around={new Date(around).toISOString()}
@@ -311,6 +319,7 @@ export function Workspace({
         />
       ) : grant.view_fleet ? (
         <Fleet
+          key={archiveKey(connection)}
           connection={connection}
           canInspect={(r) => mayInspect(grant, r)}
           onRowsLoaded={handleRowsLoaded}

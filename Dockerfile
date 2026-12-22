@@ -6,7 +6,8 @@ COPY vendor/culprit/packages/culprit-archive-client/src vendor/culprit/packages/
 COPY vendor/culprit/app/src/gen vendor/culprit/app/src/gen
 COPY vendor/culprit/app/src/lib/rust-json.ts vendor/culprit/app/src/lib/rust-json.ts
 COPY vendor/culprit/app/src/test vendor/culprit/app/src/test
-COPY vendor/culprit/fixtures/mssql-demo.report.json vendor/culprit/fixtures/incident-history.sample.json vendor/culprit/fixtures/
+COPY vendor/culprit/fixtures/demo/mssql-demo.report.json vendor/culprit/fixtures/demo/
+COPY vendor/culprit/fixtures/incident-history.sample.json vendor/culprit/fixtures/
 COPY vendor/culprit/docs/images/logo.svg vendor/culprit/docs/images/logo.svg
 COPY src/ui src/ui
 COPY index.html vite.config.ts tsconfig.json ./

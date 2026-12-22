@@ -168,14 +168,27 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_archive_web::ArchiveWebApp;
-    use culprit_engine::evidence::EvidenceConfig;
+    use culprit_archive_web::{ArchiveApi, EvidenceConfig, evidence_runtime};
+
+    #[test]
+    fn shipped_azure_archive_opens_both_readers_before_identity_is_available() {
+        let archive = ArchiveConfig {
+            name: "production".into(),
+            region: None,
+            evidence_config: "config/archive.azure.example.json".into(),
+        };
+        let directory = crate::archives::ArchiveDirectory::open(&[archive]).unwrap();
+        assert!(directory.archives.contains_key("production"));
+    }
 
     #[test]
     fn shipped_archive_configs_produce_distinct_revision_bound_connections() {
+        let runtime = evidence_runtime(std::sync::Arc::new(
+            culprit_portable_roster::builtin_roster(),
+        ));
         let reference = |file| {
             let archive = EvidenceConfig::from_file(file).unwrap();
-            ArchiveWebApp::connection_info_from_config("production", &archive)
+            ArchiveApi::connection_info_from_config("production", &archive, &runtime)
                 .unwrap()
                 .reference
         };

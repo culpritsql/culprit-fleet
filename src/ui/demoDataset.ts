@@ -1,19 +1,12 @@
-import sampleReportJson from "../../vendor/culprit/fixtures/mssql-demo.report.json" with { type: "json" };
+import type { BlockingReport, Changes, CollectedQueryWindowAnalysis, CompletedSpillEntry, CompletedSpillReport, JobExecutionEvent, MemoryClerkReport, PlanVariant, QueryStat, StorageReport, WindowOriginal, Workload } from "./archiveTypes";
+import sampleReportJson from "../../vendor/culprit/fixtures/demo/mssql-demo.report.json" with { type: "json" };
 import { partial, fromRust } from "../../vendor/culprit/app/src/test/fixtures";
 import { warehouseArtifactCase } from "../../vendor/culprit/app/src/test/warehouse-artifacts";
 import { warehouseIncidentCase } from "../../vendor/culprit/app/src/test/warehouse-incidents";
 import { warehouseWindowCase } from "../../vendor/culprit/app/src/test/warehouse-windows";
-import type { BlockingReport } from "../../vendor/culprit/app/src/gen/BlockingReport";
-import type { Changes } from "../../vendor/culprit/app/src/gen/Changes";
-import type { CollectedQueryWindowAnalysis } from "../../vendor/culprit/app/src/gen/CollectedQueryWindowAnalysis";
-import type { CompletedSpillEntry } from "../../vendor/culprit/app/src/gen/CompletedSpillEntry";
-import type { CompletedSpillReport } from "../../vendor/culprit/app/src/gen/CompletedSpillReport";
 import type { Deadlock } from "../../vendor/culprit/app/src/gen/Deadlock";
 import type { Engine } from "../../vendor/culprit/app/src/gen/Engine";
 import type { Finding } from "../../vendor/culprit/app/src/gen/Finding";
-import type { JobExecutionEvent } from "../../vendor/culprit/app/src/gen/JobExecutionEvent";
-import type { JobsReport } from "../../vendor/culprit/app/src/gen/JobsReport";
-import type { MemoryClerkReport } from "../../vendor/culprit/app/src/gen/MemoryClerkReport";
 import type { MemoryParticipantExplanation } from "../../vendor/culprit/app/src/gen/MemoryParticipantExplanation";
 import type { MemoryParticipantsReport } from "../../vendor/culprit/app/src/gen/MemoryParticipantsReport";
 import type { NodeResources } from "../../vendor/culprit/app/src/gen/NodeResources";
@@ -21,11 +14,8 @@ import type { Plan } from "../../vendor/culprit/app/src/gen/Plan";
 import type { PlanChange } from "../../vendor/culprit/app/src/gen/PlanChange";
 import type { PlanDiff } from "../../vendor/culprit/app/src/gen/PlanDiff";
 import type { PlanNode } from "../../vendor/culprit/app/src/gen/PlanNode";
-import type { PlanVariant } from "../../vendor/culprit/app/src/gen/PlanVariant";
-import type { QueryStat } from "../../vendor/culprit/app/src/gen/QueryStat";
 import type { ReplicationReport } from "../../vendor/culprit/app/src/gen/ReplicationReport";
 import type { Report } from "../../vendor/culprit/app/src/gen/Report";
-import type { StorageReport } from "../../vendor/culprit/app/src/gen/StorageReport";
 import type { WarehouseArtifactQuery } from "../../vendor/culprit/app/src/gen/WarehouseArtifactQuery";
 import type { WarehouseFleetReport } from "../../vendor/culprit/app/src/gen/WarehouseFleetReport";
 import type { WarehouseFleetRequest } from "../../vendor/culprit/app/src/gen/WarehouseFleetRequest";
@@ -33,12 +23,10 @@ import type { WarehouseFleetRow } from "../../vendor/culprit/app/src/gen/Warehou
 import type { WarehouseIncidentView } from "../../vendor/culprit/app/src/gen/WarehouseIncidentView";
 import type { WarehouseWindowQuery } from "../../vendor/culprit/app/src/gen/WarehouseWindowQuery";
 import type { WarehouseWindowReport } from "../../vendor/culprit/app/src/gen/WarehouseWindowReport";
-import type { WindowOriginal } from "../../vendor/culprit/app/src/gen/WindowOriginal";
 import type { WindowPublishedAnalysis } from "../../vendor/culprit/app/src/gen/WindowPublishedAnalysis";
 import type { WindowPublishedChange } from "../../vendor/culprit/app/src/gen/WindowPublishedChange";
 import type { WindowPublishedFinding } from "../../vendor/culprit/app/src/gen/WindowPublishedFinding";
 import type { WindowTelemetry } from "../../vendor/culprit/app/src/gen/WindowTelemetry";
-import type { Workload } from "../../vendor/culprit/app/src/gen/Workload";
 import {
   buildDatabaseSchemaCatalog,
   buildDatabaseWorkload,
@@ -333,6 +321,8 @@ export const rows: WarehouseFleetRow[] = seeds.map((seed, i) => {
     database_name: seed.name,
     engine: seed.engine,
     environment: seed.environment,
+    needs_attention:
+      seed.active > 0 || seed.high > 0 || seed.regressions > 0 || seed.freshness !== "observed",
     active_incidents: seed.active,
     high_findings: seed.high,
     freshness: seed.freshness,
@@ -1551,86 +1541,73 @@ function buildWindowTelemetry(
         original: capRef,
         native_clock: { kind: "observation", from: untilIso, until: untilIso },
         read_complete: true,
-        report: partial<JobsReport>({
-          title:
-            rowMeta.engine === "mssql"
-              ? "SQL Server Agent jobs & step outcomes"
-              : rowMeta.engine === "postgres"
-                ? "Scheduled background jobs (pg_cron / Timescale)"
-                : "MySQL Event Scheduler runs",
-          summary: isLedger || isOrders
-            ? "3 scheduled jobs observed · 1 failed run in window"
-            : "2 scheduled maintenance & backup jobs succeeded on schedule",
-          limitations: [],
-          read_complete: true,
-          native_rows: 2,
-          observed_rows: 2,
-          entries_limited: false,
-          entries: [
+        section: {
+          header: {
+            id: "jobs",
+            title: {
+              text: rowMeta.engine === "mssql"
+                ? "SQL Server Agent jobs & step outcomes"
+                : rowMeta.engine === "postgres"
+                  ? "Scheduled background jobs (pg_cron / Timescale)"
+                  : "MySQL Event Scheduler runs",
+            },
+            provenance: { engine: rowMeta.engine, database: null, taken_at: untilIso },
+            status: "collected",
+            sources: [],
+            observed_rows: 2,
+            unavailable_reasons: [],
+            limitations: [],
+          },
+          rows: [
             {
-              source:
-                rowMeta.engine === "mssql"
-                  ? "msdb.dbo.sysjobs"
-                  : rowMeta.engine === "postgres"
-                    ? "cron.job"
-                    : "information_schema.events",
+              source: rowMeta.engine === "mssql"
+                ? "msdb.dbo.sysjobs"
+                : rowMeta.engine === "postgres" ? "cron.job" : "information_schema.events",
               observation_key: "job-backup",
               job_id: "job-01",
-              kind: "retained-run",
-              title:
-                rowMeta.engine === "mssql"
-                  ? "TransactionLog_Backup_5m"
-                  : rowMeta.engine === "postgres"
-                    ? "rollup_hourly_order_metrics"
-                    : "evt_session_rollup_5m",
-              explanation:
-                "Completed on schedule within SLA; zero retry steps triggered.",
-              metrics: [
-                {
-                  label: "Last outcome",
-                  value: 1,
-                  unit: "count",
-                  text: "Succeeded",
+              state: "succeeded",
+              occurred_at: untilIso,
+              entry: {
+                title: {
+                  text: rowMeta.engine === "mssql"
+                    ? "TransactionLog_Backup_5m"
+                    : rowMeta.engine === "postgres"
+                      ? "rollup_hourly_order_metrics"
+                      : "evt_session_rollup_5m",
                 },
-                {
-                  label: "Duration",
-                  value: 4200,
-                  unit: "ms",
-                  text: "4.2 s",
-                },
-              ],
-              investigation: "Healthy recurring schedule.",
-              verify: "Continue monitoring schedule intervals.",
+                explanation: { text: "Completed on schedule without retries." },
+                values: [],
+                investigation: [],
+                verification: [],
+              },
+              metrics: [{ label: "Duration", value: 4200, unit: "ms", text: "4.2 s" }],
             },
             {
-              source:
-                rowMeta.engine === "mssql"
-                  ? "msdb.dbo.sysjobhistory"
-                  : rowMeta.engine === "postgres"
-                    ? "cron.job_run_details"
-                    : "information_schema.events",
+              source: rowMeta.engine === "mssql"
+                ? "msdb.dbo.sysjobhistory"
+                : rowMeta.engine === "postgres" ? "cron.job_run_details" : "information_schema.events",
               observation_key: "job-maint",
               job_id: "job-02",
-              kind: "retained-step",
-              title:
-                isLedger
-                  ? "Settlement_Reconcile_15m"
-                  : isOrders
-                    ? "purge_expired_carts_15m"
-                    : "Index_And_Stats_Maintenance",
-              explanation:
-                isLedger
-                  ? "Step 2 failed with error 1205 (deadlock victim on dbo.ledger_entries) and queued retry."
-                  : isOrders
-                    ? "Aborted after 5,000 ms lock_timeout waiting on public.orders batch update."
-                    : "Online statistics refresh completed across 14 modified tables.",
-              metrics: [
-                {
-                  label: "Last outcome",
-                  value: isLedger || isOrders ? 0 : 1,
-                  unit: "count",
-                  text: isLedger || isOrders ? "Failed" : "Succeeded",
+              state: isLedger || isOrders ? "failed" : "succeeded",
+              occurred_at: untilIso,
+              entry: {
+                title: {
+                  text: isLedger
+                    ? "Settlement_Reconcile_15m"
+                    : isOrders ? "purge_expired_carts_15m" : "Index_And_Stats_Maintenance",
                 },
+                explanation: {
+                  text: isLedger
+                    ? "Step 2 failed with error 1205 (deadlock victim on dbo.ledger_entries) and queued retry."
+                    : isOrders
+                      ? "Aborted after 5,000 ms lock_timeout waiting on public.orders batch update."
+                      : "Online statistics refresh completed across 14 modified tables.",
+                },
+                values: [],
+                investigation: [],
+                verification: [],
+              },
+              metrics: [
                 {
                   label: "Duration",
                   value: isLedger || isOrders ? 5012 : 38400,
@@ -1638,20 +1615,9 @@ function buildWindowTelemetry(
                   text: isLedger || isOrders ? "5.0 s" : "38.4 s",
                 },
               ],
-              investigation:
-                isLedger || isOrders
-                  ? "Resolve underlying lock/deadlock contention on target table and verify job retry policy."
-                  : "No action needed.",
-              verify:
-                "Verify next scheduled run completes with status Succeeded.",
             },
           ],
-          executions: {
-            assessment: "evaluated" as never,
-            entries: [],
-            events: [],
-          },
-        }),
+        },
       },
     ],
     schema: buildDatabaseSchemaCatalog(
@@ -1714,7 +1680,7 @@ function populatePublishedAnalysis(
   pub.native_window_qualified = true;
   pub.native_clock = { kind: "interval", from: fromIso, until: untilIso };
   pub.rules = { kind: "matches-current-builtin" };
-  pub.context.description.rules_version = "0.6.2";
+  pub.context.description.rules_version = sampleReportJson.provenance.analyzer.version;
   pub.context.description.display = {
     connection_alias:
       rowMeta.connection_alias ?? rowMeta.database_name.toLowerCase(),
@@ -2537,7 +2503,7 @@ export function sampleWindow(
       ];
     }
 
-    if (request.view === "compatible-workload" && !fullReport) {
+    if (request.view !== "published-answers" && !fullReport) {
       report.qualifications.push(
         "The demo contains one archived Top SQL report. Its statement rankings cover the full captured window.",
       );
@@ -2553,7 +2519,7 @@ export function sampleWindow(
     ];
   }
 
-  if (request.view === "compatible-workload") {
+  if (request.view !== "published-answers") {
     const engineWorkload = buildDatabaseWorkload(
       rowMeta.database_name,
       rowMeta.engine,
@@ -2564,6 +2530,7 @@ export function sampleWindow(
       analysis: partial<CollectedQueryWindowAnalysis>({
         sections: [
           {
+            plan_references: {},
             analysis_id: `sample-${rowMeta.engine}-${rowMeta.database_name.toLowerCase()}`,
             scope_id:
               rowMeta.selector.database === resource.database
@@ -2593,7 +2560,7 @@ export function sampleWindow(
               limitations: [],
             },
             comparison: {
-              rules_version: "0.6.2",
+              rules_version: sampleReportJson.provenance.analyzer.version,
               baseline_inputs: [],
               recent_inputs: [],
               changes: buildWorkloadComparison(

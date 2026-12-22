@@ -1,4 +1,11 @@
 import {
+  ArchivedQueryPlan,
+  planReference,
+  type PlanArchive,
+} from "./ArchivedQueryPlan";
+import type { Plan } from "./api";
+import type { QueryStat } from "./archiveTypes";
+import {
   lazy,
   Suspense,
   useCallback,
@@ -22,9 +29,8 @@ import {
   X,
 } from "lucide-react";
 import type { PlanLook } from "@culpritsql/plan-viewer";
-import type { QueryStat } from "../../vendor/culprit/app/src/gen/QueryStat";
 import { api, useRead } from "./api";
-import { pct, quantity, stamp, waitTone } from "./shared";
+import { pct, quantity, stamp, rankedWaits, waitTone } from "./shared";
 import { useTheme } from "./themes";
 import { w } from "./i18n";
 
@@ -121,16 +127,28 @@ function InlinePlanDiff({
   );
 }
 
+function windowShare(value: number | null, total: number | null) {
+  return value != null && total != null && total > 0
+    ? (100 * value) / total
+    : null;
+}
+
 export function QueryInspectorDrawer({
+  archive,
   queries,
   selectedIndex,
   totals,
   onSelectIndex,
   onClose,
 }: {
+  archive?: PlanArchive;
   queries: QueryStat[];
   selectedIndex: number;
-  totals: { totalTime: number; totalCpu: number; totalReads: number };
+  totals: {
+    totalTime: number | null;
+    totalCpu: number | null;
+    totalReads: number | null;
+  };
   onSelectIndex: (idx: number) => void;
   onClose: () => void;
 }) {
@@ -142,10 +160,18 @@ export function QueryInspectorDrawer({
   const [copied, setCopied] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
 
-  const hasPlan = Boolean(query?.plan);
-  const canCompare = Boolean(
-    query?.plan && query?.plan_history?.captured_plan,
-  );
+  const [selection, select] = useState<{
+    query: string;
+    variant: string;
+  } | null>(null);
+  const selected =
+    selection && selection.query === query?.id
+      ? selection.variant
+      : query?.plan_id;
+  const reference = planReference(archive, selected);
+  const inline = selected === query?.plan_id ? query?.plan : null;
+  const hasPlan = Boolean(inline || reference);
+  const canCompare = Boolean(inline && query?.plan_history?.captured_plan);
 
   // Lock background document scrolling cleanly with scrollbar width compensation
   useEffect(() => {
@@ -186,18 +212,30 @@ export function QueryInspectorDrawer({
 
   if (!query) return null;
 
-  const sortedWaits = [...query.waits].sort((a, b) => b.wait_ms - a.wait_ms);
-  const maxWait = sortedWaits[0]?.wait_ms ?? 1;
-  const timeShare =
-    totals.totalTime > 0 ? (100 * query.total_time_ms) / totals.totalTime : 0;
-  const cpuShare =
-    totals.totalCpu > 0 && query.cpu_time_ms != null
-      ? (100 * query.cpu_time_ms) / totals.totalCpu
-      : null;
-  const readShare =
-    totals.totalReads > 0 && query.logical_reads != null
-      ? (100 * query.logical_reads) / totals.totalReads
-      : null;
+  const showPlan = (plan: Plan) => (
+    <Suspense
+      fallback={
+        <p className="muted drawer-status-msg" role="status">
+          {w.loading}
+        </p>
+      }
+    >
+      <LazyPlanViewer
+        plan={plan}
+        query={{ id: query.id, plan_id: selected ?? null }}
+        look={planLook}
+        showToolbar={false}
+        showStatement={false}
+        theme={colorMode}
+      />
+    </Suspense>
+  );
+
+  const sortedWaits = rankedWaits(query);
+  const maxWait = sortedWaits[0]?.wait_ms ?? null;
+  const timeShare = windowShare(query.total_time_ms, totals.totalTime);
+  const cpuShare = windowShare(query.cpu_time_ms, totals.totalCpu);
+  const readShare = windowShare(query.logical_reads, totals.totalReads);
 
   const sqlHeadline = query.object_name
     ? query.object_name
@@ -228,7 +266,7 @@ export function QueryInspectorDrawer({
             <strong className="drawer-sql-headline" title={sqlHeadline}>
               {sqlHeadline}
             </strong>
-            {sortedWaits[0] && (
+            {maxWait !== null && (
               <span
                 className={`wait-pill wait-${waitTone(sortedWaits[0].category)}`}
               >
@@ -287,7 +325,9 @@ export function QueryInspectorDrawer({
           <div>
             <small>{w.totalTime}</small>
             <strong>{quantity(query.total_time_ms)} ms</strong>
-            <span className="kpi-sub">{pct(timeShare)} of window</span>
+            {timeShare != null && (
+              <span className="kpi-sub">{pct(timeShare)} of window</span>
+            )}
           </div>
           <div>
             <small>{w.meanTime}</small>
@@ -386,13 +426,20 @@ export function QueryInspectorDrawer({
                             </code>
                           )}
                         </span>
-                        <strong>{quantity(wait.wait_ms)} ms</strong>
+                        <strong>
+                          {wait.wait_ms === null
+                            ? "—"
+                            : quantity(wait.wait_ms) + " ms"}
+                        </strong>
                       </div>
                       <div className="track">
                         <i
                           className={`seg-${waitTone(wait.category)}`}
                           style={{
-                            width: `${Math.max(4, (100 * wait.wait_ms) / maxWait)}%`,
+                            width:
+                              wait.wait_ms && maxWait
+                                ? `${Math.max(4, (100 * wait.wait_ms) / maxWait)}%`
+                                : "0%",
                           }}
                         />
                       </div>
@@ -446,10 +493,32 @@ export function QueryInspectorDrawer({
                       {query.plans.map((p) => (
                         <tr key={p.id}>
                           <td>
-                            <code>{p.id}</code>
+                            {query.plans.length > 1 &&
+                            (planReference(archive, p.id) ||
+                              (p.id === query.plan_id && query.plan)) ? (
+                              <button
+                                type="button"
+                                className={
+                                  p.id === selected
+                                    ? "chip chip-active"
+                                    : "chip"
+                                }
+                                aria-pressed={p.id === selected}
+                                onClick={() => {
+                                  setPlanMode("single");
+                                  select({ query: query.id, variant: p.id });
+                                }}
+                              >
+                                {w.planId} {p.native_identity?.plan_id ?? p.id}
+                              </button>
+                            ) : (
+                              <code>{p.native_identity?.plan_id ?? p.id}</code>
+                            )}
                           </td>
                           <td className="num-col">{quantity(p.executions)}</td>
-                          <td className="num-col">{quantity(p.mean_time_ms)}</td>
+                          <td className="num-col">
+                            {quantity(p.mean_time_ms)}
+                          </td>
                           <td className="num-col">
                             {quantity(p.logical_reads)}
                           </td>
@@ -530,26 +599,17 @@ export function QueryInspectorDrawer({
               <div className="drawer-plan-stage">
                 {planMode === "diff" && canCompare ? (
                   <InlinePlanDiff query={query} colorMode={colorMode} />
-                ) : (
-                  query.plan && (
-                    <Suspense
-                      fallback={
-                        <p className="muted drawer-status-msg" role="status">
-                          {w.loading}
-                        </p>
-                      }
-                    >
-                      <LazyPlanViewer
-                        plan={query.plan}
-                        query={query}
-                        look={planLook}
-                        showToolbar={false}
-                        showStatement={false}
-                        theme={colorMode}
-                      />
-                    </Suspense>
-                  )
-                )}
+                ) : inline ? (
+                  showPlan(inline)
+                ) : archive && reference ? (
+                  <ArchivedQueryPlan
+                    key={reference.manifest_sha256 + reference.record_id}
+                    scope={archive.scope}
+                    reference={reference}
+                  >
+                    {showPlan}
+                  </ArchivedQueryPlan>
+                ) : null}
               </div>
             </section>
           )}

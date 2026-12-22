@@ -1,7 +1,10 @@
+import type {
+  CollectedWindowSection,
+  QueryStat,
+  WindowWorkload,
+} from "./archiveTypes";
 import { useMemo, useState } from "react";
-import type { CollectedWindowSection } from "../../vendor/culprit/app/src/gen/CollectedWindowSection";
-import type { WindowWorkload } from "../../vendor/culprit/app/src/gen/WindowWorkload";
-import type { QueryStat } from "../../vendor/culprit/app/src/gen/QueryStat";
+import type { ArchiveScope } from "./api";
 import type { ArchiveRange } from "./navigation";
 import {
   ArrowUpRight,
@@ -12,18 +15,41 @@ import {
 } from "lucide-react";
 import { WorkloadTimeline } from "./WorkloadTimeline";
 import { QueryInspectorDrawer } from "./QueryInspectorDrawer";
-import { humanizeGap, pct, quantity, stamp, waitTone } from "./shared";
+import {
+  humanizeGap,
+  pct,
+  quantity,
+  stamp,
+  rankedWaits,
+  waitTone,
+} from "./shared";
+import { useTablePage } from "./TablePage";
 import { useLocale, w } from "./i18n";
 
-type Metric =
-  | "total_time_ms"
-  | "cpu_time_ms"
-  | "logical_reads"
-  | "mean_time_ms"
-  | "executions";
+const STATEMENTS_PER_PAGE = 20;
 
-function valOf(q: QueryStat, m: Metric): number {
-  return q[m] ?? 0;
+const METRIC_COLUMNS = [
+  "total_time_ms",
+  "mean_time_ms",
+  "executions",
+  "cpu_time_ms",
+  "logical_reads",
+] as const;
+type Metric = (typeof METRIC_COLUMNS)[number];
+
+function total(queries: QueryStat[], metric: Metric): number | null {
+  let sum = 0;
+  for (const query of queries) {
+    const value = query[metric];
+    if (value == null) return null;
+    sum += value;
+  }
+  return queries.length ? sum : null;
+}
+
+function descending(a: number | null, b: number | null): number {
+  if (a == null) return b == null ? 0 : 1;
+  return b == null ? -1 : b - a;
 }
 
 function StatementRow({
@@ -32,30 +58,42 @@ function StatementRow({
   maximum,
   metricSum,
   metric,
+  secondary,
   selected,
   onSelect,
 }: {
   query: QueryStat;
   rank: number;
   maximum: number;
-  metricSum: number;
+  metricSum: number | null;
   metric: Metric;
+  secondary: Metric[];
   selected: boolean;
   onSelect: () => void;
 }) {
-  const topWait = [...query.waits].sort((a, b) => b.wait_ms - a.wait_ms)[0];
-  const hasMultiplePlans = Boolean(
-    query.plan && query.plan_history?.captured_plan,
-  );
-  const val = valOf(query, metric);
+  const topWait = rankedWaits(query).find((wait) => wait.wait_ms !== null);
+  const variants = query.plans.length;
+  const comparable = Boolean(query.plan && query.plan_history?.captured_plan);
+  const planCount = comparable ? Math.max(2, variants) : variants;
+  const val = query[metric];
   const share =
-    metric !== "mean_time_ms" && metricSum > 0 ? (100 * val) / metricSum : null;
-  const barPct = maximum > 0 ? Math.max(3, (100 * val) / maximum) : 0;
+    val != null &&
+    metric !== "mean_time_ms" &&
+    metricSum != null &&
+    metricSum > 0
+      ? (100 * val) / metricSum
+      : null;
+  const barPct =
+    val != null && val > 0 && maximum > 0
+      ? Math.max(3, (100 * val) / maximum)
+      : 0;
   const barTone = topWait ? `seg-${waitTone(topWait.category)}` : "";
 
   return (
     <tr
-      className={selected ? "statement-selected-row" : "statement-clickable-row"}
+      className={
+        selected ? "statement-selected-row" : "statement-clickable-row"
+      }
       onClick={onSelect}
     >
       <td className="stmt-cell">
@@ -84,12 +122,13 @@ function StatementRow({
               {topWait.category}
             </span>
           )}
-          {hasMultiplePlans && (
+          {planCount > 1 && (
             <span
               className="plan-flip-pill"
-              title="Multiple execution plans captured"
+              title={comparable ? w.comparePlans : w.planMeasurements}
             >
-              <GitCompareArrows size={11} />2 plans
+              <GitCompareArrows size={11} />
+              {planCount} plans
             </span>
           )}
         </div>
@@ -107,26 +146,41 @@ function StatementRow({
           </div>
         </div>
       </td>
-      <td className={`num-col ${metric === "mean_time_ms" ? "is-sorted-col" : ""}`}>
-        {quantity(query.mean_time_ms)}
-      </td>
-      <td className={`num-col ${metric === "executions" ? "is-sorted-col" : ""}`}>
-        {quantity(query.executions)}
-      </td>
-      <td className={`num-col ${metric === "cpu_time_ms" ? "is-sorted-col" : ""}`}>
-        {quantity(query.cpu_time_ms)}
-      </td>
-      <td className={`num-col ${metric === "logical_reads" ? "is-sorted-col" : ""}`}>
-        {quantity(query.logical_reads)}
-      </td>
+      {secondary.map((key) => (
+        <td className="num-col" key={key}>
+          {quantity(query[key])}
+        </td>
+      ))}
     </tr>
+  );
+}
+
+function CoverageNotes({ section }: { section: CollectedWindowSection }) {
+  const counts = new Map<string, number>();
+  for (const reason of [
+    ...section.comparison.gaps.map((gap) => gap.kind),
+    ...section.analysis.limitations.map((limitation) => limitation.reason),
+  ]) {
+    counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  }
+  return (
+    <>
+      {Array.from(counts, ([reason, count]) => (
+        <p className="muted" key={reason}>
+          {humanizeGap(reason)}
+          {count > 1 && ` (×${count})`}
+        </p>
+      ))}
+    </>
   );
 }
 
 function Population({
   section,
   range,
+  scope,
 }: {
+  scope: ArchiveScope;
   section: CollectedWindowSection;
   range: ArchiveRange;
 }) {
@@ -139,6 +193,7 @@ function Population({
     executions: w.calls,
   };
   const [metric, setMetric] = useState<Metric>("total_time_ms");
+  const secondary = METRIC_COLUMNS.filter((key) => key !== metric);
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -146,9 +201,9 @@ function Population({
 
   const totals = useMemo(
     () => ({
-      totalTime: allQueries.reduce((s, q) => s + (q.total_time_ms ?? 0), 0),
-      totalCpu: allQueries.reduce((s, q) => s + (q.cpu_time_ms ?? 0), 0),
-      totalReads: allQueries.reduce((s, q) => s + (q.logical_reads ?? 0), 0),
+      totalTime: total(allQueries, "total_time_ms"),
+      totalCpu: total(allQueries, "cpu_time_ms"),
+      totalReads: total(allQueries, "logical_reads"),
     }),
     [allQueries],
   );
@@ -164,13 +219,15 @@ function Population({
           item.id.toLowerCase().includes(q)
         );
       })
-      .sort((a, b) => valOf(b, metric) - valOf(a, metric));
+      .sort((a, b) => descending(a[metric], b[metric]));
   }, [allQueries, metric, search]);
 
-  const metricSum = useMemo(
-    () => queries.reduce((s, q) => s + valOf(q, metric), 0),
-    [queries, metric],
-  );
+  const page = useTablePage(queries, STATEMENTS_PER_PAGE);
+  const filter = (value: string) => {
+    setSearch(value);
+    page.reveal(0);
+  };
+  const metricSum = useMemo(() => total(queries, metric), [queries, metric]);
 
   const selectedIndex =
     selectedId !== null ? queries.findIndex((q) => q.id === selectedId) : -1;
@@ -178,6 +235,45 @@ function Population({
   const changes = section.comparison.changes?.queries ?? [];
   const runtimeTotals = section.analysis.runtime_totals;
 
+  const summary = (
+    <div className="population">
+      {section.population.kind === "population" && (
+        <span className="pop-source-pill">
+          {section.population.identity.id}
+        </span>
+      )}
+      {runtimeTotals && (
+        <span>
+          <b>{Number(runtimeTotals.executions).toLocaleString()}</b>{" "}
+          {w.calls.toLowerCase()} · <b>{runtimeTotals.query_identities}</b>{" "}
+          {w.identities}
+        </span>
+      )}
+      {allQueries.length > 0 && (
+        <span>
+          {w.cpuTime} <b>{quantity(totals.totalCpu)}</b> · {w.logicalReads}{" "}
+          <b>{quantity(totals.totalReads)}</b>
+        </span>
+      )}
+      <span className="pop-scope">
+        {w.sourceScope}{" "}
+        <code title={section.scope_id}>{section.scope_id.slice(0, 10)}</code>
+      </span>
+    </div>
+  );
+
+  if (!allQueries.length) {
+    return (
+      <section className="panel">
+        <p>{w.noRanked}</p>
+        <small>
+          {stamp(section.observed.from)} – {stamp(section.observed.until)}
+        </small>
+        {summary}
+        <CoverageNotes section={section} />
+      </section>
+    );
+  }
   return (
     <section className="panel workload">
       <header className="panel-head workload-head">
@@ -195,14 +291,14 @@ function Population({
               value={search}
               placeholder="Filter SQL or object…"
               aria-label="Filter statements"
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => filter(e.target.value)}
             />
             {search && (
               <button
                 type="button"
                 className="clear-search"
                 aria-label="Clear SQL filter"
-                onClick={() => setSearch("")}
+                onClick={() => filter("")}
               >
                 <X size={12} />
               </button>
@@ -214,7 +310,10 @@ function Population({
                 type="button"
                 key={key}
                 aria-pressed={metric === key}
-                onClick={() => setMetric(key)}
+                onClick={() => {
+                  setMetric(key);
+                  page.reveal(0);
+                }}
               >
                 {metrics[key]}
               </button>
@@ -222,28 +321,7 @@ function Population({
           </div>
         </div>
       </header>
-      <div className="population">
-        {section.population.kind === "population" && (
-          <span className="pop-source-pill">
-            {section.population.identity.id}
-          </span>
-        )}
-        {runtimeTotals && (
-          <span>
-            <b>{Number(runtimeTotals.executions).toLocaleString()}</b>{" "}
-            {w.calls.toLowerCase()} · <b>{runtimeTotals.query_identities}</b>{" "}
-            {w.identities}
-          </span>
-        )}
-        <span>
-          Total CPU <b>{quantity(totals.totalCpu)} ms</b> · Logical reads{" "}
-          <b>{quantity(totals.totalReads)}</b>
-        </span>
-        <span className="pop-scope">
-          {w.sourceScope}{" "}
-          <code title={section.scope_id}>{section.scope_id.slice(0, 10)}</code>
-        </span>
-      </div>
+      {summary}
       {section.analysis.workload?.timeline && (
         <WorkloadTimeline
           timeline={section.analysis.workload.timeline}
@@ -256,30 +334,33 @@ function Population({
             <colgroup>
               <col className="col-stmt" />
               <col className="col-primary-metric" />
-              <col className="col-num" />
-              <col className="col-num" />
-              <col className="col-num" />
-              <col className="col-num" />
+              {secondary.map((key) => (
+                <col key={key} className="col-num" />
+              ))}
             </colgroup>
             <thead>
               <tr>
                 <th>{w.statement}</th>
-                <th className="num-col">{metrics[metric]}</th>
-                <th className="num-col">{w.meanTime}</th>
-                <th className="num-col">{w.calls}</th>
-                <th className="num-col">{w.cpuTime}</th>
-                <th className="num-col">{w.logicalReads}</th>
+                <th className="num-col" aria-sort="descending">
+                  {metrics[metric]}
+                </th>
+                {secondary.map((key) => (
+                  <th key={key} className="num-col">
+                    {metrics[key]}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody>
-              {queries.map((query, idx) => (
+              {page.rows.map((query, idx) => (
                 <StatementRow
                   key={query.id}
                   query={query}
-                  rank={idx + 1}
-                  maximum={valOf(queries[0]!, metric)}
+                  rank={page.start + idx + 1}
+                  maximum={queries[0]?.[metric] ?? 0}
                   metricSum={metricSum}
                   metric={metric}
+                  secondary={secondary}
                   selected={query.id === selectedId}
                   onSelect={() =>
                     setSelectedId(query.id === selectedId ? null : query.id)
@@ -293,14 +374,19 @@ function Population({
         <p className="notice">{w.noRanked}</p>
       )}
 
+      {page.controls}
       {selectedIndex >= 0 && (
         <QueryInspectorDrawer
+          archive={{ scope, references: section.plan_references }}
           queries={queries}
           selectedIndex={selectedIndex}
           totals={totals}
           onSelectIndex={(idx) => {
             const next = queries[idx];
-            if (next) setSelectedId(next.id);
+            if (next) {
+              setSelectedId(next.id);
+              page.reveal(idx);
+            }
           }}
           onClose={() => setSelectedId(null)}
         />
@@ -328,14 +414,7 @@ function Population({
         ) : (
           <small>{w.noComparison}</small>
         )}
-        {[
-          ...section.comparison.gaps.map((g) => humanizeGap(g.kind)),
-          ...section.analysis.limitations.map((l) => l.reason),
-        ].map((reason, i) => (
-          <p className="muted" key={i}>
-            {reason}
-          </p>
-        ))}
+        <CoverageNotes section={section} />
       </section>
     </section>
   );
@@ -344,7 +423,9 @@ function Population({
 export function Workload({
   workload,
   range,
+  scope,
 }: {
+  scope: ArchiveScope;
   workload: WindowWorkload;
   range: ArchiveRange;
 }) {
@@ -355,9 +436,20 @@ export function Workload({
       {!workload.analysis.sections.length && (
         <p className="panel notice">{w.noWorkload}</p>
       )}
-      {workload.analysis.sections.map((section) => (
-        <Population key={section.analysis_id} section={section} range={range} />
-      ))}
+      {[...workload.analysis.sections]
+        .sort(
+          (a, b) =>
+            Number(Boolean(b.analysis.workload?.queries.length)) -
+            Number(Boolean(a.analysis.workload?.queries.length)),
+        )
+        .map((section) => (
+          <Population
+            key={section.analysis_id}
+            section={section}
+            range={range}
+            scope={scope}
+          />
+        ))}
       {workload.analysis.gaps.map((gap, i) => (
         <p className="muted" key={i}>
           {humanizeGap(gap.kind)}

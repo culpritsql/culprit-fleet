@@ -1,5 +1,5 @@
 use crate::access::Actor;
-use culprit_core::{PublishedResourceSelector, WarehouseConnectionRef};
+use culprit_protocol::{PublishedResourceSelector, WarehouseConnectionRef};
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::{
