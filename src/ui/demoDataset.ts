@@ -597,6 +597,7 @@ export function fleet(
       pages: 1,
       returned_rows: selected.length,
       response_bytes: 4096n,
+      expanded_bytes: 0n,
       proof_bytes: 2048n,
       recovery_objects: 0,
       recovery_bytes: 0n,
