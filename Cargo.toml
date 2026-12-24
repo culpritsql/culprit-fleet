@@ -27,6 +27,7 @@ culprit-blob-s3 = { path = "vendor/culprit/crates/recovery/culprit-blob-s3", fea
 culprit-core = { path = "vendor/culprit/crates/culprit-core", default-features = false }
 culprit-evidence = { path = "vendor/culprit/crates/culprit-evidence" }
 culprit-model = { path = "vendor/culprit/crates/culprit-model", default-features = false }
+culprit-native-collector = { path = "vendor/culprit/crates/culprit-native-collector", features = ["test-support"] }
 culprit-store-clickhouse = { path = "vendor/culprit/crates/telemetry/culprit-store-clickhouse", features = ["write"] }
 culprit-workspace = { path = "vendor/culprit/crates/culprit-workspace", default-features = false, features = ["collector", "test-support"] }
 tempfile = "3"

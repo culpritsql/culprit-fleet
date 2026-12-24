@@ -634,8 +634,9 @@ dependencies = [
 
 [[package]]
 name = "culprit-admission"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
+ "async-trait",
  "culprit-model",
  "culprit-protocol",
  "libc",
@@ -648,7 +649,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-archive-web"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "chrono",
  "clap",
@@ -672,7 +673,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-auth"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "async-trait",
  "culprit-model",
@@ -685,7 +686,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-auth-aws"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -703,7 +704,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-auth-azure"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -720,7 +721,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-blob-azure"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -736,7 +737,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-blob-s3"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -755,7 +756,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-check-kit"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "culprit-model",
  "serde",
@@ -764,7 +765,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-checks"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "culprit-check-kit",
  "culprit-model",
@@ -775,7 +776,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-clickhouse-knowledge"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "chrono",
  "culprit-check-kit",
@@ -789,7 +790,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-clickhouse-portable"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "culprit-model",
  "serde",
@@ -799,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-cloud"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -814,7 +815,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-collector"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -822,6 +823,7 @@ dependencies = [
  "culprit-evidence",
  "culprit-model",
  "culprit-protocol",
+ "futures-util",
  "rusqlite",
  "serde",
  "serde_json",
@@ -833,7 +835,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-collector-host"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -842,6 +844,7 @@ dependencies = [
  "culprit-evidence",
  "culprit-model",
  "culprit-protocol",
+ "futures-util",
  "rusqlite",
  "serde",
  "serde_json",
@@ -851,7 +854,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-core"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "culprit-check-kit",
  "culprit-checks",
@@ -872,6 +875,7 @@ dependencies = [
  "culprit-sqlite-portable",
  "culprit-yugabyte-knowledge",
  "culprit-yugabyte-portable",
+ "flate2",
  "serde",
  "serde_json",
  "ts-rs",
@@ -879,7 +883,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-engine-owners-derive"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -888,7 +892,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-evidence"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -917,6 +921,7 @@ dependencies = [
  "culprit-core",
  "culprit-evidence",
  "culprit-model",
+ "culprit-native-collector",
  "culprit-portable-roster",
  "culprit-protocol",
  "culprit-store-clickhouse",
@@ -934,7 +939,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-http"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "chrono",
  "culprit-model",
@@ -943,7 +948,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-model"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "chrono",
  "culprit-engine-owners-derive",
@@ -959,7 +964,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-mssql"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -976,7 +981,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-mssql-portable"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "chrono",
  "culprit-model",
@@ -988,7 +993,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-mysql-knowledge"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "chrono",
  "culprit-check-kit",
@@ -1003,7 +1008,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-mysql-portable"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "culprit-model",
  "serde",
@@ -1012,8 +1017,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "culprit-native-collector"
+version = "0.7.2"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "culprit-admission",
+ "culprit-collector",
+ "culprit-collector-host",
+ "culprit-core",
+ "culprit-evidence",
+ "culprit-model",
+ "culprit-mssql-portable",
+ "culprit-portable-roster",
+ "culprit-postgres-portable",
+ "culprit-protocol",
+ "culprit-read",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.2",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "winapi-util",
+]
+
+[[package]]
 name = "culprit-plans"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "culprit-model",
  "serde",
@@ -1022,7 +1054,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-portable-roster"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "culprit-clickhouse-portable",
  "culprit-model",
@@ -1036,7 +1068,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-postgres-family-knowledge"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "culprit-check-kit",
  "culprit-model",
@@ -1048,7 +1080,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-postgres-family-portable"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "culprit-model",
  "serde_json",
@@ -1056,7 +1088,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-postgres-knowledge"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1073,7 +1105,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-postgres-portable"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "culprit-model",
  "culprit-postgres-family-portable",
@@ -1084,7 +1116,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-process"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "async-trait",
  "culprit-auth",
@@ -1095,7 +1127,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-protocol"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1107,7 +1139,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-querylog"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "culprit-model",
  "serde_json",
@@ -1115,7 +1147,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-read"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1126,7 +1158,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-sqlite-knowledge"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "culprit-check-kit",
  "culprit-model",
@@ -1139,14 +1171,14 @@ dependencies = [
 
 [[package]]
 name = "culprit-sqlite-portable"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "culprit-model",
 ]
 
 [[package]]
 name = "culprit-store-adx"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1165,7 +1197,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-store-clickhouse"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1183,7 +1215,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-store-registry"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "culprit-auth",
  "culprit-auth-aws",
@@ -1198,9 +1230,8 @@ dependencies = [
 
 [[package]]
 name = "culprit-synthesis"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
- "chrono",
  "culprit-evidence",
  "culprit-model",
  "culprit-protocol",
@@ -1208,7 +1239,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-warehouse"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1225,7 +1256,7 @@ dependencies = [
 
 [[package]]
 name = "culprit-workspace"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1235,13 +1266,12 @@ dependencies = [
  "culprit-check-kit",
  "culprit-checks",
  "culprit-cloud",
- "culprit-collector",
- "culprit-collector-host",
  "culprit-core",
  "culprit-evidence",
  "culprit-model",
  "culprit-mssql-portable",
  "culprit-mysql-portable",
+ "culprit-native-collector",
  "culprit-plans",
  "culprit-portable-roster",
  "culprit-postgres-portable",
@@ -1254,7 +1284,6 @@ dependencies = [
  "culprit-warehouse",
  "culprit-yugabyte-portable",
  "dirs",
- "flate2",
  "keyring",
  "libc",
  "ring",
@@ -1267,13 +1296,12 @@ dependencies = [
  "tokio-util",
  "toml",
  "ts-rs",
- "winapi-util",
  "zeroize",
 ]
 
 [[package]]
 name = "culprit-yugabyte-knowledge"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
  "chrono",
  "culprit-check-kit",
@@ -1289,9 +1317,8 @@ dependencies = [
 
 [[package]]
 name = "culprit-yugabyte-portable"
-version = "0.7.0"
+version = "0.7.2"
 dependencies = [
- "chrono",
  "culprit-model",
  "culprit-postgres-family-portable",
  "serde",

@@ -15,6 +15,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import type { WarehouseWindowReport } from "../../vendor/culprit/app/src/gen/WarehouseWindowReport";
+import type { SectionEntry } from "../../vendor/culprit/app/src/gen/SectionEntry";
 import { pct, quantity, shortTime, stamp, waitTone } from "./shared";
 import { useTheme } from "./themes";
 import { w } from "./i18n";
@@ -34,6 +35,32 @@ const LazySql = lazy(async () => {
   ]);
   return { default: mod.Sql };
 });
+
+/** One memory clerk of the archived section. A value that the server didn't report stays unknown. */
+function memoryClerk(entry: SectionEntry) {
+  const cell = (key: string) =>
+    entry.values.find((value) => value.key === key)?.cell;
+  const name = (key: string) => {
+    const found = cell(key);
+    return found?.kind === "name" ? found.value : "";
+  };
+  const pages = cell("pages_kb");
+  const bytes = pages?.kind === "counter" ? Number(pages.value) * 1024 : null;
+  return {
+    type: entry.title.text,
+    name: name("name"),
+    node: name("memory_node_id"),
+    explanation: entry.explanation.text,
+    bytes,
+    display: bytes === null ? "—" : clerkSize(bytes),
+  };
+}
+
+function clerkSize(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
+  return `${(bytes / 1024).toFixed(0)} KiB`;
+}
 
 function BlockingNodeTree({
   node,
@@ -650,24 +677,8 @@ export function ResourcesView({ data }: { data: WarehouseWindowReport }) {
       {memoryClerkPoints.length > 0 && (() => {
         const latestClerks =
           memoryClerkPoints[memoryClerkPoints.length - 1]!.report;
-        const parsedClerks = latestClerks.entries.map((entry) => {
-          const primaryField = entry.fields[0];
-          const rawNum = primaryField?.value ? Number(primaryField.value) : 0;
-          const bytes =
-            primaryField?.unit.kind === "kibibytes"
-              ? rawNum * 1024
-              : primaryField?.unit.kind === "bytes"
-                ? rawNum
-                : 0;
-          const display =
-            bytes >= 1024 ** 3
-              ? `${(bytes / 1024 ** 3).toFixed(2)} GiB`
-              : bytes >= 1024 ** 2
-                ? `${(bytes / 1024 ** 2).toFixed(1)} MiB`
-                : primaryField?.value ?? "—";
-          return { entry, bytes, display };
-        });
-        const totalClerkBytes = parsedClerks.reduce((s, c) => s + c.bytes, 0);
+        const clerks = latestClerks.body.entries.map(memoryClerk);
+        const totalClerkBytes = clerks.reduce((sum, c) => sum + (c.bytes ?? 0), 0);
         const tones = ["seg-cpu", "seg-memory", "seg-io", "seg-lock", "seg-network"];
 
         return (
@@ -676,9 +687,9 @@ export function ResourcesView({ data }: { data: WarehouseWindowReport }) {
               <div className="panel-head-copy">
                 <h2 className="icon-heading">
                   <Layers size={18} />
-                  {latestClerks.title || "Engine memory clerks"}
+                  {latestClerks.header.title.text}
                 </h2>
-                <small>{latestClerks.summary}</small>
+                <small>{latestClerks.body.summary?.text}</small>
               </div>
               {totalClerkBytes > 0 && (
                 <strong>
@@ -689,12 +700,12 @@ export function ResourcesView({ data }: { data: WarehouseWindowReport }) {
 
             {totalClerkBytes > 0 && (
               <div className="wait-proportion-bar" aria-hidden="true">
-                {parsedClerks.map((c, idx) => (
+                {clerks.map((c, idx) => (
                   <i
-                    key={c.entry.observation_key}
+                    key={idx}
                     className={tones[idx % tones.length]}
-                    style={{ flex: Math.max(1, c.bytes) }}
-                    title={`${c.entry.clerk_type}: ${c.display}`}
+                    style={{ flex: Math.max(1, c.bytes ?? 0) }}
+                    title={`${c.type}: ${c.display}`}
                   />
                 ))}
               </div>
@@ -706,33 +717,33 @@ export function ResourcesView({ data }: { data: WarehouseWindowReport }) {
                   <tr>
                     <th>Clerk / Allocator</th>
                     <th>Subsystem</th>
-                    <th>Scope</th>
+                    <th>Memory node</th>
                     <th>Allocation</th>
                     <th>Share</th>
                     <th>Notes</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {parsedClerks.map(({ entry, bytes, display }) => (
-                    <tr key={entry.observation_key}>
+                  {clerks.map((c, idx) => (
+                    <tr key={idx}>
                       <td>
-                        <code>{entry.clerk_type}</code>
+                        <code>{c.type}</code>
                       </td>
                       <td>
-                        <strong>{entry.name || entry.clerk_type}</strong>
+                        <strong>{c.name || c.type}</strong>
                       </td>
                       <td>
-                        <span className="category-pill">{entry.scope}</span>
+                        <span className="category-pill">{c.node || "—"}</span>
                       </td>
                       <td>
-                        <strong>{display}</strong>
+                        <strong>{c.display}</strong>
                       </td>
                       <td>
-                        {totalClerkBytes > 0
-                          ? pct((100 * bytes) / totalClerkBytes)
+                        {c.bytes !== null && totalClerkBytes > 0
+                          ? pct((100 * c.bytes) / totalClerkBytes)
                           : "—"}
                       </td>
-                      <td className="ops-note-cell">{entry.explanation}</td>
+                      <td className="ops-note-cell">{c.explanation}</td>
                     </tr>
                   ))}
                 </tbody>

@@ -64,10 +64,11 @@ function indexHealth(idx: IndexStat): {
   if (lookups > 500 && lookups > (idx.seeks ?? 1) * 0.25) {
     return { label: "High key lookups", tone: "partial" };
   }
+  const contention =
+    idx.native?.engine === "mssql" ? idx.native.facts.contention : null;
   if (
-    idx.contention &&
-    ((idx.contention.row_lock_wait_ms ?? 0) > 1000 ||
-      (idx.contention.page_lock_wait_ms ?? 0) > 1000)
+    contention &&
+    (contention.row_lock_wait_ms > 1000 || contention.page_lock_wait_ms > 1000)
   ) {
     return { label: "Lock contention", tone: "danger" };
   }

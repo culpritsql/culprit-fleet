@@ -16,6 +16,7 @@ import type { PlanDiff } from "../../vendor/culprit/app/src/gen/PlanDiff";
 import type { PlanNode } from "../../vendor/culprit/app/src/gen/PlanNode";
 import type { ReplicationReport } from "../../vendor/culprit/app/src/gen/ReplicationReport";
 import type { Report } from "../../vendor/culprit/app/src/gen/Report";
+import type { SectionEntry } from "../../vendor/culprit/app/src/gen/SectionEntry";
 import type { WarehouseArtifactQuery } from "../../vendor/culprit/app/src/gen/WarehouseArtifactQuery";
 import type { WarehouseFleetReport } from "../../vendor/culprit/app/src/gen/WarehouseFleetReport";
 import type { WarehouseFleetRequest } from "../../vendor/culprit/app/src/gen/WarehouseFleetRequest";
@@ -1247,155 +1248,71 @@ function buildWindowTelemetry(
         native_clock: { kind: "observation", from: untilIso, until: untilIso },
         read_complete: true,
         report: partial<MemoryClerkReport>({
-          title:
-            rowMeta.engine === "mssql"
-              ? "SQL Server memory clerks (sys.dm_os_memory_clerks)"
-              : rowMeta.engine === "postgres"
-                ? "PostgreSQL shared & backend memory contexts"
-                : "MySQL Performance Schema memory instruments",
-          summary:
-            "Top memory consumers captured from engine allocator counters",
-          limitations: [],
-          observed_rows: 4,
-          presented_rows: 4,
-          entries_limited: false,
-          entries:
-            rowMeta.engine === "mssql"
-              ? [
-                  {
-                    observation_key: "bp",
-                    scope: "server",
-                    clerk_type: "MEMORYCLERK_SQLBUFFERPOOL",
+          header: {
+            title: {
+              text:
+                rowMeta.engine === "mssql"
+                  ? "SQL Server memory clerks (sys.dm_os_memory_clerks)"
+                  : rowMeta.engine === "postgres"
+                    ? "PostgreSQL shared & backend memory contexts"
+                    : "MySQL Performance Schema memory instruments",
+            },
+            limitations: [],
+            observed_rows: 4,
+          },
+          body: {
+            summary: {
+              text: "Top memory consumers captured from engine allocator counters",
+            },
+            entries:
+              rowMeta.engine === "mssql"
+                ? [
+                  demoClerk({
+                    type: "MEMORYCLERK_SQLBUFFERPOOL",
                     name: "Buffer Pool (data & index pages)",
-                    memory_node_id: "0",
-                    explanation:
-                      "Primary rowstore page cache across NUMA node 0.",
-                    fields: [
-                      {
-                        key: "pages_kb",
-                        label: "Allocated (KiB)",
-                        value: "40265318",
-                        unit: { kind: "kibibytes" },
-                      },
-                    ],
-                  },
-                  {
-                    observation_key: "cp",
-                    scope: "server",
-                    clerk_type: "CACHESTORE_SQLCP",
+                    explanation: "Primary rowstore page cache across NUMA node 0.",
+                    kib: "40265318",
+                  }),
+                  demoClerk({
+                    type: "CACHESTORE_SQLCP",
                     name: "Ad-hoc & prepared SQL plan cache",
-                    memory_node_id: "0",
-                    explanation:
-                      "Single-use unparameterized query plans consuming 4.2 GiB of plan cache.",
-                    fields: [
-                      {
-                        key: "pages_kb",
-                        label: "Allocated (KiB)",
-                        value: "4404019",
-                        unit: { kind: "kibibytes" },
-                      },
-                    ],
-                  },
-                  {
-                    observation_key: "qe",
-                    scope: "server",
-                    clerk_type: "MEMORYCLERK_SQLQUERYEXEC",
+                    explanation: "Single-use unparameterized query plans consuming 4.2 GiB of plan cache.",
+                    kib: "4404019",
+                  }),
+                  demoClerk({
+                    type: "MEMORYCLERK_SQLQUERYEXEC",
                     name: "Query execution sort & hash workspace",
-                    memory_node_id: "0",
-                    explanation:
-                      "Active sort/hash workspace reservations across concurrent requests.",
-                    fields: [
-                      {
-                        key: "pages_kb",
-                        label: "Allocated (KiB)",
-                        value: "3250585",
-                        unit: { kind: "kibibytes" },
-                      },
-                    ],
-                  },
-                  {
-                    observation_key: "lk",
-                    scope: "server",
-                    clerk_type: "OBJECTSTORE_LOCK_MANAGER",
+                    explanation: "Active sort/hash workspace reservations across concurrent requests.",
+                    kib: "3250585",
+                  }),
+                  demoClerk({
+                    type: "OBJECTSTORE_LOCK_MANAGER",
                     name: "Lock manager blocks & owners",
-                    memory_node_id: "0",
-                    explanation:
-                      dbId === resource.database
-                        ? "Elevated lock block count held during Session 84 checkout lock chain."
-                        : "Baseline key and page lock structures.",
-                    fields: [
-                      {
-                        key: "pages_kb",
-                        label: "Allocated (KiB)",
-                        value: dbId === resource.database ? "1468006" : "393216",
-                        unit: { kind: "kibibytes" },
-                      },
-                    ],
-                  },
-                ]
-              : [
-                  {
-                    observation_key: "shared-buf",
-                    scope: "server",
-                    clerk_type:
-                      rowMeta.engine === "postgres"
-                        ? "shared_buffers"
-                        : "memory/innodb/buf_buf_pool",
+                    explanation: dbId === resource.database ? "Elevated lock block count held during Session 84 checkout lock chain." : "Baseline key and page lock structures.",
+                    kib: dbId === resource.database ? "1468006" : "393216",
+                  }),
+                  ]
+                : [
+                  demoClerk({
+                    type: rowMeta.engine === "postgres" ? "shared_buffers" : "memory/innodb/buf_buf_pool",
                     name: "Primary page buffer pool",
-                    memory_node_id: "0",
                     explanation: "Resident table and index blocks in RAM.",
-                    fields: [
-                      {
-                        key: "pages_kb",
-                        label: "Allocated (KiB)",
-                        value: isAnalytics ? "46137344" : "33554432",
-                        unit: { kind: "kibibytes" },
-                      },
-                    ],
-                  },
-                  {
-                    observation_key: "work-mem",
-                    scope: "server",
-                    clerk_type:
-                      rowMeta.engine === "postgres"
-                        ? "ExecutorState / HashBatchContext"
-                        : "memory/sql/JOIN_CACHE",
+                    kib: isAnalytics ? "46137344" : "33554432",
+                  }),
+                  demoClerk({
+                    type: rowMeta.engine === "postgres" ? "ExecutorState / HashBatchContext" : "memory/sql/JOIN_CACHE",
                     name: "Sort, hash & join execution buffers",
-                    memory_node_id: "0",
-                    explanation:
-                      "Backend execution memory across active analytical and OLTP queries.",
-                    fields: [
-                      {
-                        key: "pages_kb",
-                        label: "Allocated (KiB)",
-                        value: isAnalytics ? "6291456" : "2516582",
-                        unit: { kind: "kibibytes" },
-                      },
-                    ],
-                  },
-                  {
-                    observation_key: "wal-mem",
-                    scope: "server",
-                    clerk_type:
-                      rowMeta.engine === "postgres"
-                        ? "WalSender / ReplicationSlot"
-                        : "memory/temptable/physical_ram",
-                    name:
-                      rowMeta.engine === "postgres"
-                        ? "WAL senders & replication buffers"
-                        : "In-memory TempTable engine",
-                    memory_node_id: "0",
+                    explanation: "Backend execution memory across active analytical and OLTP queries.",
+                    kib: isAnalytics ? "6291456" : "2516582",
+                  }),
+                  demoClerk({
+                    type: rowMeta.engine === "postgres" ? "WalSender / ReplicationSlot" : "memory/temptable/physical_ram",
+                    name: rowMeta.engine === "postgres" ? "WAL senders & replication buffers" : "In-memory TempTable engine",
                     explanation: "Streaming replication and temporary table allocations.",
-                    fields: [
-                      {
-                        key: "pages_kb",
-                        label: "Allocated (KiB)",
-                        value: "2097152",
-                        unit: { kind: "kibibytes" },
-                      },
-                    ],
-                  },
-                ],
+                    kib: "2097152",
+                  }),
+                  ],
+          },
         }),
       },
     ],
@@ -1669,6 +1586,23 @@ function makeOriginals(fromIso: string, untilIso: string): WindowOriginal[] {
   }));
 }
 
+function demoClerk(clerk: {
+  type: string;
+  name: string;
+  explanation: string;
+  kib: string;
+}): SectionEntry {
+  return partial<SectionEntry>({
+    title: { text: clerk.type },
+    explanation: { text: clerk.explanation },
+    values: [
+      { key: "name", cell: { kind: "name", value: clerk.name } },
+      { key: "memory_node_id", cell: { kind: "name", value: "0" } },
+      { key: "pages_kb", cell: { kind: "counter", value: clerk.kib } },
+    ],
+  });
+}
+
 function populatePublishedAnalysis(
   basePub: WindowPublishedAnalysis,
   rowMeta: WarehouseFleetRow,
@@ -1708,6 +1642,7 @@ function populatePublishedAnalysis(
       reason: null,
       missing: [],
       assessed_queries: 16,
+      unlisted: 0,
     })),
     assessments: [],
     assessment_count: 12,
@@ -2618,6 +2553,20 @@ function flattenPlan(root: PlanNode): PlanNode[] {
   return out;
 }
 
+/** Culprit's own rule: measured times decide, and estimated costs only when one of the plans wasn't run. */
+function demoVerdict(
+  timeA: number | null,
+  timeB: number | null,
+  costRatio: number | null,
+): PlanDiff["verdict"] {
+  const measured = timeA && timeB ? timeB / timeA : null;
+  const change = measured ?? costRatio;
+  if (change === null) return null;
+  const factor = Math.max(change, 1 / change);
+  const outcome = factor < 1.25 ? "same" : change > 1 ? "worse" : "better";
+  return { outcome, by_time: measured !== null, factor };
+}
+
 export function computeDemoPlanDiff(
   a: Plan,
   b: Plan,
@@ -2683,6 +2632,7 @@ export function computeDemoPlanDiff(
     cost_ratio: ratio,
     time_a_ms: a.root.act_time_ms,
     time_b_ms: b.root.act_time_ms,
+    verdict: demoVerdict(a.root.act_time_ms, b.root.act_time_ms, ratio),
     comparable: a.engine === b.engine,
     same_shape:
       only_a.length === 0 && only_b.length === 0 && changes.length === 0,

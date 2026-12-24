@@ -181,17 +181,23 @@ function makeIndex(opts: {
     writes: opts.writes,
     last_read: null,
     definition: null,
-    contention: opts.rowLockWaitMs
-      ? partial({
-          row_lock_waits: 148,
-          row_lock_wait_ms: opts.rowLockWaitMs,
-          page_lock_waits: 12,
-          page_lock_wait_ms: 420,
-          page_latch_waits: 35,
-          page_latch_wait_ms: 290,
-          lock_escalations: 2,
-        })
-      : null,
+    ...(opts.rowLockWaitMs && {
+      native: {
+        engine: "mssql" as const,
+        facts: {
+          contention: {
+            row_lock_waits: 148,
+            row_lock_wait_ms: opts.rowLockWaitMs,
+            page_lock_waits: 12,
+            page_lock_wait_ms: 420,
+            page_latch_waits: 35,
+            page_latch_wait_ms: 290,
+            lock_escalations: 2,
+            lock_escalation_attempts: 2,
+          },
+        },
+      },
+    }),
     created_at_latest: null,
     partition_of: null,
     opclasses: null,

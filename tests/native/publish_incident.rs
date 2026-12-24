@@ -5,13 +5,7 @@ use culprit_blob_s3::{S3Config, S3Transport};
 use culprit_core::analysis::pipeline_in;
 use culprit_evidence::{analytical::indexes::ProjectionIndexWriter, delivery::contract::Contract};
 use culprit_model::{Result, limits::OperationGuard};
-use culprit_protocol::{CollectionSubject, collector_fleet::ActivityPolicy};
-use culprit_store_clickhouse::{
-    catalog::SchemaCatalog,
-    client::{ClickHouseConfig, Credentials},
-    ingestion::{ClickHouseIngestor, WritePolicy},
-};
-use culprit_workspace::collector::{
+use culprit_native_collector::collector::{
     analytical::test_support::LocalCaptureFixture,
     delivery::{
         object_store::ObjectRecoveryStore,
@@ -21,6 +15,12 @@ use culprit_workspace::collector::{
     diagnostics::{DiagnosticPolicies, analyze_pending},
     outbox::CompletedCaptureBudget,
     synthesis::{AutomaticSynthesis, SynthesisTurn},
+};
+use culprit_protocol::{CollectionSubject, collector_fleet::ActivityPolicy};
+use culprit_store_clickhouse::{
+    catalog::SchemaCatalog,
+    client::{ClickHouseConfig, Credentials},
+    ingestion::{ClickHouseIngestor, WritePolicy},
 };
 use culprit_workspace::{
     ChecksSynthesizer,
@@ -125,7 +125,7 @@ async fn main() -> std::result::Result<(), Box<dyn Error>> {
         .await
         .map_err(|e| format!("acquire recovery owner: {e:?}"))?;
     let spool = tempfile::tempdir()?;
-    let sink = culprit_workspace::collector::analytical::sink::AnalyticalSink::new(
+    let sink = culprit_native_collector::collector::analytical::sink::AnalyticalSink::new(
         contract.clone(),
         store.clone(),
         Arc::new(ProjectionIndexWriter::new(s3)),
