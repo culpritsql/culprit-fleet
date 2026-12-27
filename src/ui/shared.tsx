@@ -3,15 +3,89 @@ import type { QueryStat } from "./archiveTypes";
 import { getClockZone } from "./clock";
 import { w as words } from "./i18n";
 
-export function StateMessage({ error }: { error?: string }) {
+type LoadingView = import("./navigation").Section | "workspace" | "fleet" | "answers" | "coverage";
+
+/** Only empty shapes. Until the archive answers there are no measurements. */
+export function LoadingCards({ count }: { count: number }) {
+  return (
+    <div className="loading-cards" aria-hidden="true">
+      {Array.from({ length: count }, (_, index) => (
+        <div className="panel" key={index}>
+          <i />
+          <i />
+          <i />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function PageSkeleton({ view }: { view: LoadingView }) {
+  const title = {
+    workspace: words.workspace,
+    fleet: words.table,
+    incident: words.progress,
+    timeline: words.timeline,
+    workload: words.topStatements,
+    resources: words.resourcesTab,
+    schema: words.schema,
+    answers: words.published,
+    coverage: words.nativeCoverage,
+  }[view];
+  const metrics = view === "resources" || view === "timeline";
+  return (
+    <div className={`loading-view loading-${view}`} role="status" aria-atomic="true">
+      {view === "schema" && <LoadingCards count={4} />}
+      <div className="loading-content">
+        <div className="loading-caption">
+          <LoaderCircle size={16} className="spin" aria-hidden="true" />
+          <strong>{title}</strong>
+          <span>{words.loading}</span>
+        </div>
+        <div className="loading-outline" aria-hidden="true">
+          {(metrics || view === "workload") && <div className="loading-chart" />}
+          {!metrics &&
+            Array.from({ length: 5 }, (_, index) => (
+              <div className="loading-row" key={index}>
+                <i />
+                <i />
+                <i />
+              </div>
+            ))}
+        </div>
+      </div>
+      {metrics && <LoadingCards count={view === "resources" ? 5 : 3} />}
+    </div>
+  );
+}
+
+export function ReadProgress() {
+  return (
+    <div className="read-progress" role="status">
+      <span>{words.loading}</span>
+    </div>
+  );
+}
+
+export function StateMessage({
+  error,
+  view,
+  retry,
+}: {
+  error?: string;
+  view?: LoadingView;
+  retry?: () => void;
+}) {
+  if (view && !error) return <PageSkeleton view={view} />;
   return (
     <div className="notice" role={error ? "alert" : "status"}>
-      {error ? (
-        <AlertCircle size={18} />
-      ) : (
-        <LoaderCircle size={18} className="spin" />
-      )}{" "}
+      {error ? <AlertCircle size={18} /> : <LoaderCircle size={18} className="spin" />}{" "}
       {error ?? words.loading}
+      {error && retry && (
+        <button type="button" className="button" onClick={retry}>
+          {words.retry}
+        </button>
+      )}
     </div>
   );
 }
@@ -119,59 +193,38 @@ export function pct(value: number | null | undefined) {
 }
 
 const GAP_LABELS: Record<string, string> = {
-  "original-unavailable":
-    "Some original capture objects are not yet available in recovery storage.",
-  "not-published":
-    "One or more captures have not finished warehouse publication.",
-  "acquisition-clock-boundary":
-    "Captures straddling the selection cutoff were excluded.",
-  "incomplete-derived-analysis":
-    "A derived diagnosis capture had incomplete row coverage.",
-  "more-candidates":
-    "Additional resources exist beyond the current evaluation budget.",
-  "no-published-originals":
-    "No published original captures matched this window.",
+  "original-unavailable": "Some original capture objects are not yet available in recovery storage.",
+  "not-published": "One or more captures have not finished warehouse publication.",
+  "acquisition-clock-boundary": "Captures straddling the selection cutoff were excluded.",
+  "incomplete-derived-analysis": "A derived diagnosis capture had incomplete row coverage.",
+  "more-candidates": "Additional resources exist beyond the current evaluation budget.",
+  "no-published-originals": "No published original captures matched this window.",
   "no-published-analyses": "No published derived analyses matched this window.",
-  "more-published-analyses":
-    "More published analyses are available on subsequent pages.",
-  "publication-discovery":
-    "Warehouse publication discovery reported partial coverage.",
+  "more-published-analyses": "More published analyses are available on subsequent pages.",
+  "publication-discovery": "Warehouse publication discovery reported partial coverage.",
   "original-limit": "Window reached the per-action original capture ceiling.",
-  "unsupported-original":
-    "An original capture used an unsupported schema version.",
-  "unplaced-native-clock":
-    "An input capture did not carry an explicit native execution clock.",
+  "unsupported-original": "An original capture used an unsupported schema version.",
+  "unplaced-native-clock": "An input capture did not carry an explicit native execution clock.",
   "raw-without-published-analysis":
     "Raw telemetry is present without a corresponding derived diagnosis.",
-  "unavailable-analysis-inputs":
-    "Inputs referenced by a published analysis were unavailable.",
-  "incomplete-published-analysis":
-    "A published analysis capture was only partially readable.",
-  "no-native-intervals":
-    "No native query-runtime intervals overlapped this window.",
+  "unavailable-analysis-inputs": "Inputs referenced by a published analysis were unavailable.",
+  "incomplete-published-analysis": "A published analysis capture was only partially readable.",
+  "no-native-intervals": "No native query-runtime intervals overlapped this window.",
   "unqualified-scope": "A capture lacked native compute-member qualification.",
-  "unknown-population":
-    "Runtime population membership could not be established.",
+  "unknown-population": "Runtime population membership could not be established.",
   "incomplete-original": "An original workload capture was incomplete.",
   "ambiguous-revision": "Multiple conflicting capture revisions were observed.",
   "overlapping-intervals": "Overlapping native intervals could not be merged.",
   "section-does-not-cover-window":
     "Captured workload intervals cover only part of the requested window.",
-  "native-boundary-expanded":
-    "Native interval bounds extend slightly beyond the requested window.",
-  "conflicting-definition":
-    "Conflicting SQL or plan definitions were observed across captures.",
-  "capture-unavailable":
-    "Referenced incident capture was unavailable in the archive.",
-  "original-not-committed":
-    "The referenced original capture has not been committed to object recovery.",
+  "native-boundary-expanded": "Native interval bounds extend slightly beyond the requested window.",
+  "conflicting-definition": "Conflicting SQL or plan definitions were observed across captures.",
+  "capture-unavailable": "Referenced incident capture was unavailable in the archive.",
+  "original-not-committed": "The referenced original capture has not been committed to object recovery.",
 };
 
 export function humanizeGap(kind: string): string {
-  return (
-    GAP_LABELS[kind] ??
-    kind.replace(/-/g, " ").replace(/^\w/, (ch) => ch.toUpperCase())
-  );
+  return GAP_LABELS[kind] ?? kind.replace(/-/g, " ").replace(/^\w/, (ch) => ch.toUpperCase());
 }
 
 /** Keep unmeasured waits visible without ranking them above a measured duration. */
@@ -230,13 +283,7 @@ export function Sparkline({
   );
 }
 
-export function MicroMeter({
-  label,
-  value,
-}: {
-  label: string;
-  value: number | null | undefined;
-}) {
+export function MicroMeter({ label, value }: { label: string; value: number | null | undefined }) {
   if (value === null || value === undefined || !Number.isFinite(value)) {
     return (
       <span className="micro-meter empty">
@@ -248,10 +295,7 @@ export function MicroMeter({
   const clamped = Math.max(0, Math.min(100, value));
   const level = clamped >= 85 ? "high" : clamped >= 65 ? "elevated" : "normal";
   return (
-    <span
-      className={`micro-meter ${level}`}
-      title={`${label}: ${Math.round(clamped)}%`}
-    >
+    <span className={`micro-meter ${level}`} title={`${label}: ${Math.round(clamped)}%`}>
       <span className="micro-meter-top">
         <small>{label}</small>
         <b>{Math.round(clamped)}%</b>

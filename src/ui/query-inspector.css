@@ -1,0 +1,198 @@
+dialog.drawer-backdrop {
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+dialog.drawer-backdrop:not([open]) {
+  display: none;
+}
+dialog.drawer-backdrop::backdrop {
+  background: transparent;
+}
+.query-drawer .drawer-sql-headline {
+  min-width: 0;
+  max-width: none;
+}
+.query-drawer .drawer-kpi-strip {
+  display: flex;
+  flex-wrap: wrap;
+  background: var(--panel);
+}
+.query-drawer .drawer-kpi-strip > div {
+  flex: 1 1 138px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.query-drawer .drawer-band-head,
+.query-drawer .drawer-sql-actions,
+.query-drawer .drawer-plan-looks {
+  flex-wrap: wrap;
+}
+.query-drawer .drawer-band-head,
+.query-drawer .drawer-wait-top {
+  overflow-wrap: anywhere;
+}
+.query-drawer .drawer-band-telemetry:empty {
+  display: none;
+}
+.query-drawer .drawer-band-telemetry:has(> :only-child) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.query-drawer .drawer-plan-looks button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.query-drawer .drawer-plan-stage .culprit-pv.pv-root,
+.query-drawer .drawer-plan-stage .culprit-pv.pv-diff {
+  --bg: var(--panel);
+}
+.query-drawer .drawer-plan-stage .culprit-pv .ins-toggle .ins-label {
+  flex: none;
+}
+.query-drawer .drawer-status-msg {
+  display: flex;
+  flex-direction: row;
+  min-height: 0;
+  flex: none;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: 13px;
+  padding: 14px 18px;
+  overflow-wrap: anywhere;
+}
+.query-drawer .drawer-status-msg p {
+  margin: 0;
+}
+.query-drawer .drawer-status-msg [role="alert"] {
+  color: var(--danger);
+}
+
+@media (max-width: 780px) {
+  dialog.drawer-backdrop .query-drawer {
+    width: 100%;
+    border-left: none;
+  }
+  .query-drawer .query-drawer-head,
+  .query-drawer .drawer-band-sql,
+  .query-drawer .drawer-band-pane,
+  .query-drawer .drawer-plan-bar {
+    gap: 8px;
+    padding: 9px 12px;
+  }
+  .query-drawer .drawer-kpi-strip > div {
+    padding: 7px 12px;
+  }
+  .query-drawer .drawer-plan-bar {
+    position: static;
+  }
+  .query-drawer .drawer-plan-bar-controls {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .query-drawer .drawer-plan-looks {
+    flex: 1 1 auto;
+  }
+  .query-drawer .drawer-plan-looks button {
+    justify-content: center;
+    min-height: 36px;
+    flex: 1 1 auto;
+    white-space: normal;
+    padding: 5px;
+  }
+  .query-drawer .drawer-sql-actions button,
+  .query-drawer .drawer-variants-table button {
+    min-height: 34px;
+  }
+  .query-drawer .query-drawer-actions button {
+    width: 36px;
+    height: 36px;
+  }
+}
+@media (max-width: 460px) {
+  .query-drawer .drawer-plan-looks button {
+    flex-basis: 45%;
+  }
+  .query-drawer .drawer-sql-actions {
+    gap: 4px;
+  }
+}
+
+.evidence-records,
+.evidence-record,
+.evidence-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.evidence-records > header,
+.evidence-origin,
+.evidence-item > header {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.evidence-records > header {
+  width: 100%;
+  justify-content: space-between;
+  align-items: center;
+}
+.evidence-records :is(h3, h4, p) {
+  margin: 0;
+}
+.evidence-records [role="alert"] {
+  color: var(--danger);
+}
+.evidence-records .evidence-record,
+.evidence-record .evidence-item,
+.evidence-record > details {
+  width: 100%;
+  min-width: 0;
+}
+.evidence-records .evidence-record {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.evidence-records pre {
+  width: 100%;
+  max-height: min(45vh, 360px);
+  overflow: auto;
+  padding: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.evidence-records .evidence-text,
+.evidence-records .captured-plan-details {
+  width: 100%;
+}
+.evidence-records .evidence-text > summary {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  font-size: 13px;
+  color: var(--subtle);
+  cursor: pointer;
+}
+.evidence-records .evidence-text[open] > summary svg {
+  transform: rotate(90deg);
+}
+.evidence-records .evidence-text[open] > summary {
+  margin-bottom: 6px;
+}
+.evidence-records button {
+  max-width: 100%;
+  white-space: normal;
+}
+@media (max-width: 640px) {
+  .evidence-records button {
+    min-height: 36px;
+  }
+}

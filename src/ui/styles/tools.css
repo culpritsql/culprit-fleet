@@ -1,0 +1,131 @@
+.mcp-modal {
+  width: min(760px, 95vw);
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel-elevated);
+  color: var(--ink);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.mcp-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.mcp-modal-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.mcp-title-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.mcp-modal-title h2 {
+  margin: 0;
+  font-size: 16px;
+  letter-spacing: -0.02em;
+}
+
+.mcp-modal-title small {
+  display: block;
+  margin: 2px 0 0;
+  font-size: 12px;
+}
+
+.mcp-modal-body {
+  padding: 18px 20px 22px;
+  overflow: auto;
+  display: grid;
+  gap: 16px;
+}
+
+.mcp-endpoint-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--muted);
+  font-size: 12.5px;
+}
+
+.mcp-endpoint-bar code {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcp-tabs {
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+}
+
+.mcp-code-box {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--muted);
+  overflow: hidden;
+}
+
+.mcp-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--subtle);
+}
+
+.mcp-code-box pre,
+.mcp-playground-out {
+  padding: 12px 14px;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-x: auto;
+}
+
+.mcp-playground {
+  display: grid;
+  gap: 10px;
+}
+
+.mcp-playground-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mcp-playground-out {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--muted);
+  max-height: 220px;
+  overflow: auto;
+}

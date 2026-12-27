@@ -1,22 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import {
-  ArrowRight,
-  Compass,
-  LockKeyhole,
-  LogOut,
-  Search,
-  Sparkles,
-} from "lucide-react";
+import { ArrowRight, Compass, LockKeyhole, LogOut, Search, Sparkles } from "lucide-react";
 import { api, isDemoMode, ReadDefaults, useRead } from "./api";
 import type { PaletteDemoScenario } from "./CommandPalette";
-import {
-  appBasePath,
-  navigate,
-  parseRoute,
-  spaClick,
-  useLocationHref,
-} from "./navigation";
+import { homeUrl, navigate, parseRoute, spaClick, useLocationHref } from "./navigation";
 import { ThemePicker } from "./themes";
 import { ClockToggle, useClockZone } from "./clock";
 import { LivePulseToggle } from "./livePulse";
@@ -28,6 +15,7 @@ import { FleetFooter, LanguagePicker, useLocale, w } from "./i18n";
 import logo from "../../vendor/culprit/docs/images/logo.svg";
 import "@fontsource-variable/inter";
 import "./style.css";
+import "./shell.css";
 
 function loginUrl(provider: string) {
   return (
@@ -51,8 +39,7 @@ function DemoTourMenu() {
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node))
-        setOpen(false);
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
@@ -79,11 +66,7 @@ function DemoTourMenu() {
         <span className="top-pill-label">{w.interactiveDemo}</span>
       </button>
       {open && (
-        <div
-          className="theme-popover demo-popover panel"
-          role="dialog"
-          aria-label="Demo showcase tour"
-        >
+        <div className="theme-popover demo-popover panel" role="dialog" aria-label="Demo showcase tour">
           <div className="theme-popover-head">
             <Compass size={14} />
             <span>{w.guidedScenarios}</span>
@@ -135,13 +118,10 @@ function App() {
     },
     [round],
   );
-  const session = useRead(load, "session");
+  const session = useRead(load);
   const access = session.status === "ready" ? session.value.access : null;
   const provider =
-    session.status === "ready" &&
-    !access &&
-    investigating &&
-    session.value.providers.length === 1
+    session.status === "ready" && !access && investigating && session.value.providers.length === 1
       ? session.value.providers[0]
       : undefined;
 
@@ -153,7 +133,7 @@ function App() {
     <>
       <header className="top">
         <div className="top-inner">
-          <a className="brand" href={appBasePath()} onClick={spaClick}>
+          <a className="brand" href={homeUrl()} onClick={spaClick}>
             <img src={logo} alt="" />
             <span>{w.brand}</span>
           </a>
@@ -166,17 +146,20 @@ function App() {
             {access && <LivePulseToggle />}
             <ClockToggle />
             {access && session.status === "ready" && (
-              <McpButton providers={session.value.providers} />
+              <McpButton
+                providers={session.value.providers}
+                archives={Object.entries(access.archives)
+                  .filter(([, grant]) => grant.view_fleet)
+                  .map(([name]) => name)}
+              />
             )}
             {access && (
               <button
                 type="button"
-                className="top-pill"
+                className="top-pill quick-jump"
                 aria-label={w.commandPalette}
                 title={w.quickJumpTitle}
-                onClick={() =>
-                  window.dispatchEvent(new Event("open-command-palette"))
-                }
+                onClick={() => window.dispatchEvent(new Event("open-command-palette"))}
               >
                 <Search size={14} />
                 <span className="top-pill-label">{w.jump}</span>
@@ -187,11 +170,7 @@ function App() {
             <ThemePicker />
             {access && !demo && (
               <form action="/auth/logout" method="post">
-                <button
-                  className="icon-button top-icon-btn"
-                  aria-label={w.signout}
-                  title={w.signout}
-                >
+                <button className="icon-button top-icon-btn" aria-label={w.signout} title={w.signout}>
                   <LogOut size={16} />
                 </button>
               </form>
@@ -202,10 +181,11 @@ function App() {
       <main>
         {session.status !== "ready" ? (
           <StateMessage
+            view="workspace"
             error={session.status === "error" ? session.message : undefined}
           />
         ) : provider ? (
-          <StateMessage />
+          <StateMessage view="workspace" />
         ) : access ? (
           <ReadDefaults.Provider value={session.value.read_defaults}>
             <ErrorBoundary resetKey={location.pathname + location.search}>

@@ -6,6 +6,8 @@
 !index.html
 !vite.config.ts
 !tsconfig.json
+!public/
+!public/**
 !src/
 !src/**
 !vendor/

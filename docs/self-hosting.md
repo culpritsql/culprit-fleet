@@ -44,6 +44,12 @@ Culprit Fleet never connects to your production databases. It reads sealed diagn
 | `orders-eu` | `eu-adx.json` | EU Azure Data Explorer + Blob |
 | `orders-jp` | `jp-clickhouse.json` | JP ClickHouse + S3 |
 
+### How Fleet reads the archive
+
+Keep both the warehouse and recovery store readable. For ADX, Fleet checks the recovery namespace in Blob and reuses a successful check for up to 30 seconds. Browsing uses bounded ADX queries for summaries, measurements, workload, catalog and findings. An incident, its original evidence and exports use the archive reader. ClickHouse uses the archive reader for all database pages. Rotating a recovery namespace requires updating the archive configuration and restarting Fleet.
+
+The server checks archive and database grants before each report lookup. Within a process it can reuse an identical fleet or incident response for 15 seconds and a window or overview response for 60 seconds. It keeps at most 128 report entries with a combined budget of 32 MiB. Original payloads and exports bypass this cache. A failed read is distinct from an empty result. If a window reaches its limit, try a shorter period or follow the page controls.
+
 ## Configure Microsoft Entra ID / OIDC & RBAC
 
 1. For Microsoft Entra ID, register a single-tenant **Web** application with redirect URI `https://YOUR-HOST/auth/callback/corporate`. Set `issuer`, `client_id`, and `client_secret_file` in `web.json`.
@@ -79,7 +85,7 @@ To scope a team to specific databases only, add `resources` to a grant using the
 Every `culprit-fleet` instance serves a read-only Streamable HTTP MCP endpoint at `POST /mcp` alongside RFC 9728 Protected Resource Metadata (`GET /.well-known/oauth-protected-resource`).
 
 - Authenticates Microsoft Entra ID / OIDC Bearer tokens against cached JWKS (`<client_id>` or `api://<client_id>`).
-- Enforces the exact same per-archive and per-database RBAC grants as the web UI and logs every call to `access_audit`.
+- Uses the same archive and database grants as the browser. With `metadata_db` set, Fleet records allowed and denied archive reads in `access_audit` before dispatch. Discovery and local plan comparisons do not read an archive.
 - Exposes `list_archives`, `fleet_overview`, `investigate_incident`, `query_database_window`, and `diff_execution_plans`.
 
 ```sh
@@ -87,6 +93,8 @@ TOKEN="$(az account get-access-token --resource api://<ENTRA-CLIENT-ID> --query 
 claude mcp add --transport http culprit-fleet "https://YOUR-HOST/mcp" \
   --header "Authorization: Bearer ${TOKEN}"
 ```
+
+When paging through `fleet_overview` or `query_database_window`, pass the returned cursor as `after` with the original `as_of` and unchanged selection. The maximum page sizes are 24 fleet rows and 8 window rows.
 
 ## Run from Source
 
@@ -98,4 +106,4 @@ cargo build --locked
 ./target/debug/culprit-fleet /absolute/path/to/web.json
 ```
 
-Listens on `127.0.0.1:8080` by default (override via `CULPRIT_FLEET_BIND`). Set `metadata_db` (for example `/var/lib/culprit-fleet/workspace.sqlite3`) on a persistent volume to retain saved views and the `access_audit` log across restarts.
+Listens on `127.0.0.1:8080` by default (override via `CULPRIT_FLEET_BIND`). Set `metadata_db` (for example `/var/lib/culprit-fleet/workspace.sqlite3`) on a persistent volume to retain saved views and the `access_audit` log across restarts. The audit table is append-only. Monitor free space and set a retention policy for the SQLite volume.

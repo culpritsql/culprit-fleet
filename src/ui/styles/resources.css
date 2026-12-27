@@ -1,0 +1,155 @@
+/* Resources & Waits Tab */
+.resources-stack {
+  display: grid;
+  gap: 18px;
+}
+
+.resource-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 12px;
+}
+
+.resource-chart-card {
+  padding: 16px 18px 12px;
+}
+
+.resource-chart-card header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.resource-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.resource-card-title svg {
+  color: var(--accent);
+}
+
+.resource-chart-card strong {
+  font-size: 24px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+}
+
+.text-danger {
+  color: var(--danger);
+}
+
+.resource-stat-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--subtle);
+  margin: 4px 0 10px;
+}
+
+.resource-area-svg {
+  width: 100%;
+  height: 76px;
+  display: block;
+}
+
+.wait-proportion-bar {
+  display: flex;
+  height: 12px;
+  gap: 2px;
+  margin: 0 20px 14px;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.wait-proportion-bar i {
+  display: block;
+  height: 100%;
+}
+
+/* Blocking Tree */
+.blocking-section {
+  padding: 16px 20px;
+  border-top: 1px solid var(--line);
+}
+
+.blocking-summary p {
+  margin: 4px 0 12px;
+  font-size: 13px;
+  color: var(--subtle);
+}
+
+.blocking-chain-wrap {
+  margin-top: 10px;
+}
+
+.chain-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--danger-bg);
+  color: var(--danger);
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.block-tree-node {
+  margin-bottom: 8px;
+}
+
+.block-card {
+  border: 1px solid var(--line);
+  background: var(--muted);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+.block-head {
+  border-left: 3px solid var(--danger);
+}
+
+.block-waiter {
+  border-left: 3px solid var(--warn);
+}
+
+.block-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.session-pill {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.block-meta {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--subtle);
+  margin-bottom: 6px;
+}
+
+.block-sql {
+  font-size: 12px;
+}
+
+.replication-entries {
+  padding: 0 20px 10px;
+}

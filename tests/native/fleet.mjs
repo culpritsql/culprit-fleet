@@ -3,10 +3,7 @@ import assert from "node:assert/strict";
 
 function archiveFromUrl(u) {
   const parsed = new URL(u);
-  return (
-    parsed.searchParams.get("archive") ||
-    decodeURIComponent(parsed.pathname.split("/")[2] || "")
-  );
+  return parsed.searchParams.get("archive") || decodeURIComponent(parsed.pathname.split("/")[2] || "");
 }
 
 const browser = await chromium.launch();
@@ -19,7 +16,11 @@ try {
   const us = page.getByRole("article").filter({ hasText: "United States" });
   const japan = page.getByRole("article").filter({ hasText: "Japan" });
   await japan.getByRole("alert").waitFor({ timeout: 60000 });
-  assert.equal(await japan.locator("dd").count(), 0, "the ADX archive with no assertion reports missing data");
+  assert.equal(
+    await japan.locator("dd").count(),
+    0,
+    "the ADX archive with no assertion reports missing data",
+  );
   await us.locator("dd").first().waitFor({ timeout: 60000 });
   const databases = await us.locator("dd").first().textContent();
   if (process.argv.includes("--published-azure")) {
@@ -42,7 +43,7 @@ try {
     await europe.getByRole("link", { name: "Open fleet" }).click();
     await page.getByRole("link", { name: "db", exact: true }).click({ timeout: 60000 });
     await page.getByText("No recorded incidents in this window.").waitFor({ timeout: 60000 });
-    await page.getByText("No published analyses were returned on this page.").waitFor({ timeout: 60000 });
+    await page.getByText("No findings or changes in this window").waitFor({ timeout: 60000 });
     const parsedUrl = new URL(page.url());
     assert.equal(archiveFromUrl(parsedUrl), "restricted");
     assert.equal(parsedUrl.searchParams.get("around")?.slice(0, 10), "2020-01-01");

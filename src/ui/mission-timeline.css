@@ -1,0 +1,355 @@
+.corr-strip .corr-title,
+.corr-strip .mission-metrics {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.corr-strip .corr-body {
+  touch-action: pan-y;
+}
+
+.corr-strip .corr-axis-ticks {
+  position: relative;
+}
+
+.corr-strip .corr-axis-ticks > span {
+  position: absolute;
+  transform: translateX(-50%);
+}
+
+.corr-strip .corr-axis-ticks time {
+  display: grid;
+  font-variant-numeric: tabular-nums;
+}
+
+.corr-strip .corr-axis-ticks time:last-of-type {
+  text-align: right;
+}
+
+.corr-strip .corr-bar-col {
+  gap: 0;
+  padding-inline: 0;
+}
+
+.corr-strip .corr-seg {
+  min-height: 0;
+  border-radius: 0;
+}
+
+.corr-strip .corr-floating-tooltip {
+  width: min(295px, calc(100% - 24px));
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.corr-strip .corr-tooltip-event,
+.corr-strip .corr-tooltip-metrics {
+  white-space: normal;
+  flex-wrap: wrap;
+}
+
+.corr-strip .corr-track-events {
+  overflow: visible;
+}
+
+.corr-strip .corr-event-rail {
+  inset-inline: 0;
+}
+
+.corr-strip .corr-incident-span {
+  min-width: 1px;
+}
+
+.corr-strip .corr-track-events a {
+  z-index: 1;
+}
+
+.corr-strip .corr-track-events a:is(:hover, :focus-visible) {
+  z-index: 2;
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.resources-stack .resource-chart-card header {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.resources-stack .resource-card-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.resources-stack .resource-chart-card strong {
+  margin-inline-start: auto;
+  font-size: 21px;
+}
+
+.resources-stack .resource-wait-types {
+  display: inline-block;
+  max-width: 32ch;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.timeline-coverage-stack .timeline-panel .timeline-head h2 {
+  font-size: 17px;
+  margin: 0;
+}
+
+.timeline-coverage-stack .timeline-panel .timeline-empty {
+  padding: 14px 0 0;
+  font-size: 13px;
+}
+
+.timeline-coverage-stack .timeline-panel .timeline-head {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 760px) {
+  .corr-strip .corr-axis-ticks > span,
+  .corr-strip .corr-axis-hint {
+    display: none;
+  }
+
+  .corr-strip :is(.corr-row, .corr-axis-row) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .corr-strip .corr-label {
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .corr-strip .mission-metrics {
+    width: 100%;
+    gap: 5px 10px;
+  }
+
+  .corr-strip .corr-readout {
+    width: 100%;
+  }
+
+  .corr-strip .icon-button {
+    margin-inline-start: auto;
+  }
+}
+
+.publication-coverage .coverage-reason {
+  display: block;
+  white-space: normal;
+  max-width: 38ch;
+  margin-top: 3px;
+  line-height: 1.4;
+  color: var(--subtle);
+}
+
+.corr-strip {
+  --marker-color: var(--accent);
+  margin: 0;
+}
+
+.corr-strip .corr-head {
+  background: transparent;
+  padding: 14px 18px;
+}
+
+.corr-strip .corr-body {
+  padding: 16px 18px 14px;
+  gap: 12px;
+}
+
+.corr-strip .corr-track {
+  background: color-mix(in srgb, var(--bg) 42%, var(--panel));
+}
+
+.corr-strip .corr-track-curves {
+  height: 118px;
+}
+.triage-stack .corr-track-curves {
+  height: 86px;
+}
+.corr-strip .corr-track-events {
+  height: 40px;
+}
+.corr-strip .corr-sessions {
+  height: 44px;
+}
+
+.corr-sessions i:not(.corr-gridline) {
+  position: absolute;
+  bottom: 0;
+  width: 4px;
+  transform: translateX(-50%);
+  max-height: calc(100% - 3px);
+  min-height: 3px;
+  border-radius: 2px 2px 0 0;
+  background: var(--series-cpu);
+}
+
+.corr-sessions i.blocked {
+  background: var(--danger);
+}
+.corr-strip .kind-incident,
+.corr-strip .kind-deadlock {
+  --marker-color: var(--danger);
+}
+.corr-strip .kind-throttle {
+  --marker-color: var(--series-io);
+}
+.corr-strip .kind-mark {
+  --marker-color: var(--series-mem);
+}
+.corr-strip .kind-minor {
+  --marker-color: var(--subtle);
+}
+
+.corr-event-duration {
+  position: absolute;
+  inset-block: 9px;
+  background: color-mix(in srgb, var(--marker-color) 20%, transparent);
+  border-inline: 1px solid var(--marker-color);
+  pointer-events: none;
+}
+
+.corr-event-duration.is-estimate {
+  inset-block: 13px;
+  background: repeating-linear-gradient(
+    120deg,
+    transparent 0 4px,
+    color-mix(in srgb, var(--marker-color) 25%, transparent) 4px 7px
+  );
+}
+
+.corr-strip .corr-marker {
+  position: absolute;
+  inset-block: 0;
+  min-height: 0;
+  width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--marker-color);
+  cursor: pointer;
+  z-index: 1;
+}
+
+.corr-marker > span {
+  position: absolute;
+  inset: 50% auto auto 0;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 26px;
+  min-width: 26px;
+  padding: 0 5px;
+  border: 1px solid color-mix(in srgb, var(--marker-color) 48%, var(--line));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--marker-color) 12%, var(--panel));
+  font-size: 11px;
+}
+
+.corr-strip .corr-marker:is(:focus-visible, :hover, [aria-expanded="true"]) {
+  outline: none;
+  z-index: 3;
+}
+.corr-strip .corr-marker:is(:focus-visible, :hover, [aria-expanded="true"]) > span {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.corr-strip .corr-event-list {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font-size: 13px;
+}
+
+.corr-event-list ol {
+  margin: 0;
+  padding: 0;
+  max-height: 230px;
+  overflow: auto;
+  flex: 1;
+}
+
+.corr-event-list li {
+  display: flex;
+  align-items: baseline;
+  padding: 6px 0;
+  gap: 9px;
+  overflow-wrap: anywhere;
+}
+
+.corr-event-list li > svg {
+  color: var(--marker-color);
+  flex: none;
+}
+.corr-event-list small,
+.corr-strip .corr-tooltip-event small,
+.corr-strip .corr-tooltip-session small {
+  display: block;
+  width: 100%;
+  color: var(--subtle);
+  font-size: 11px;
+  font-weight: normal;
+  margin-top: 3px;
+}
+
+.corr-strip .corr-tooltip-session {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+
+.timeline-comparison-note {
+  color: var(--subtle);
+  padding-inline: 4px;
+}
+
+@media (max-width: 760px) {
+  .corr-strip .corr-body {
+    padding-inline: 16px;
+  }
+  .corr-strip .corr-title {
+    font-size: 15px;
+  }
+  .corr-strip .corr-head {
+    gap: 8px;
+  }
+}
+
+.corr-strip .corr-marker:not(.corr-incident-span) {
+  width: 26px;
+  margin-left: -13px;
+}
+.corr-marker:not(.corr-incident-span) > span {
+  left: 50%;
+}
+.corr-strip .corr-marker > span {
+  pointer-events: none;
+}
+.corr-svg polyline {
+  stroke-width: 1.8;
+}
+.corr-track-curves .series-cpu circle {
+  fill: var(--series-cpu);
+}
+.corr-track-curves .series-io circle {
+  fill: var(--series-io);
+}
+.corr-track-curves .series-mem circle {
+  fill: var(--series-mem);
+}

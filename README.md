@@ -33,9 +33,9 @@ flowchart LR
   IDP["Microsoft Entra ID\n/ OIDC"] -->|"RBAC & audit"| FLEET
 ```
 
-- **Zero production blast radius**: `culprit-fleet` reads exclusively from your analytical archive (**ClickHouse + S3** or **Azure Data Explorer + Azure Blob**). You can investigate lock storms, deadlocks, wait spikes, schema bloat, and execution plan flips hours or weeks after the database has recovered or scaled down.
-- **Multi-region scale units**: Connect dozens of regional shards in one configuration ([config/web.regional.example.json](config/web.regional.example.json)) with per-archive and per-database RBAC mapped from Microsoft Entra ID / OIDC claims.
-- **Built-in MCP server**: Exposes the same read-only fleet, incident, workload, and plan-diff tools at `POST /mcp` under the user's Entra ID identity and audit log.
+- Investigate recorded activity in **ClickHouse + S3** or **Azure Data Explorer + Azure Blob**. Fleet never connects to a production database.
+- Connect [multiple regional archives](config/web.regional.example.json) and map Microsoft Entra ID or OIDC claims to individual archives and databases.
+- Give coding agents read-only access to the fleet, incident, workload, and plan comparison tools at `POST /mcp`. The same archive grants apply to both clients.
 
 ---
 
@@ -82,11 +82,15 @@ Full configuration for Microsoft Entra ID / OIDC role mapping, per-database gran
 
 ### Read an investigation
 
-Open the database and select an incident or a published finding. The investigation shows who waited, what the database observed and how strongly that evidence links a statement to the problem. A head blocker can be known while the statement that acquired the lock is unknown. A deadlock can involve several participants. Follow the evidence links to inspect each original. An execution plan link requires an unambiguous match in the selected workload.
+Open a database and select **Triage**. On Azure Data Explorer, incidents, resource samples and published findings load independently. **Timeline & coverage** places recorded changes and incidents alongside resource use. A change detected between two observations spans that interval. The event may have happened anywhere inside it.
+
+Choose **Last 15m** through **Last 24h** for a moving range. Refresh advances a relative range to the current time. Live updates it automatically. A shared incident link pins the range, the archive cutoff and the incident revision so someone else can investigate the same observations.
+
+Select an incident or a published finding. The investigation shows who waited, what the database observed and how strongly that evidence links a statement to the problem. A head blocker can be known while the statement that acquired the lock is unknown. A deadlock can involve several participants. Follow the evidence links to inspect each original. An execution plan link requires an unambiguous match in the selected workload.
 
 ### Find expensive queries and plans
 
-Open a database and select **Workload**. Fleet asks the archive for the last two hours of query history unless you selected a range or opened a specific incident. Check the observed interval above **Top SQL**. SQL Server publishes closed Query Store intervals, so the latest activity can be newer than the latest workload. A partial overlap includes the whole native interval.
+Open a database and select **Workload**. Fleet asks the archive for the last two hours of query history unless you selected a range or opened a specific incident. Check the observed interval above **Top SQL**. SQL Server publishes closed Query Store intervals, so the latest activity can be newer than the latest workload. A partial overlap includes the whole recorded interval. If the range is too recent, **Show latest interval** opens the most recent available interval when the archive reports one.
 
 Rank by CPU, duration or logical reads. Search and ranking cover all returned statements in each population. Select a row to inspect its SQL and measured plan variants. For a large result Fleet requests the selected plan separately and checks its original record and capture before displaying it. **Read full original** requests recovery storage explicitly when only a preview is available.
 
@@ -96,7 +100,7 @@ The collector can publish execution and wait counts while definitions are still 
 
 ## 3. Connect Coding Agents (MCP)
 
-Coding agents (Claude Code, Cursor, VS Code) connect directly to `POST /mcp` using OAuth 2.1 / Microsoft Entra ID Bearer tokens — zero static API keys, identical RBAC grants, and full `access_audit` logging:
+Coding agents connect to `POST /mcp` using an OAuth bearer token. Set [`metadata_db`](docs/self-hosting.md#connect-coding-agents-mcp) to record archive authorization decisions.
 
 ```sh
 # Auto-discovers /.well-known/oauth-protected-resource, or pass an Azure CLI Entra token:

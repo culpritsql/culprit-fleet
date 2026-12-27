@@ -1,0 +1,185 @@
+/* Database context and live status */
+
+.clock-pill {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+.clock-pill-code {
+  font-size: 11.5px;
+  font-weight: 660;
+}
+
+.clock-pill-local {
+  border-color: color-mix(in srgb, var(--accent) 55%, rgba(255, 255, 255, 0.2));
+  background: color-mix(in srgb, var(--accent) 22%, rgba(255, 255, 255, 0.05));
+}
+
+/* Database Header Compute Pool & Noisy Neighbor Pills */
+.pool-context-pill,
+.noisy-neighbor-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 580;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.pool-context-pill {
+  background: var(--muted);
+  border: 1px solid var(--line);
+  color: var(--subtle);
+}
+
+.pool-context-pill svg {
+  color: var(--accent);
+}
+
+.noisy-neighbor-pill {
+  background: var(--danger-bg);
+  border: 1px solid color-mix(in srgb, var(--danger) 38%, var(--line));
+  color: var(--danger);
+  font-weight: 640;
+  transition:
+    background 120ms ease,
+    border-color 120ms ease,
+    transform 120ms ease;
+}
+
+.noisy-neighbor-pill:hover {
+  background: color-mix(in srgb, var(--danger) 20%, var(--panel));
+  border-color: var(--danger);
+}
+
+.head-rel-age {
+  color: var(--subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Live 3-State Situation Banner */
+.situation-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 20px;
+  flex-wrap: wrap;
+  padding: 13px 18px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: var(--shadow-sm);
+}
+
+.situation-ongoing {
+  border-color: color-mix(in srgb, var(--danger) 46%, var(--line));
+  border-left: 4px solid var(--danger);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--danger) 9%, var(--panel)) 0%,
+    var(--panel) 55%
+  );
+}
+
+.situation-recovered {
+  border-color: color-mix(in srgb, var(--green) 40%, var(--line));
+  border-left: 4px solid var(--green);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--green) 8%, var(--panel)) 0%,
+    var(--panel) 55%
+  );
+}
+
+.situation-stale {
+  border-color: color-mix(in srgb, var(--warn) 48%, var(--line));
+  border-left: 4px solid var(--warn);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--warn) 10%, var(--panel)) 0%,
+    var(--panel) 60%
+  );
+}
+
+.situation-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1;
+}
+
+.situation-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 740;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  flex: none;
+}
+
+.pill-ongoing {
+  background: var(--danger-bg);
+  color: var(--danger);
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
+}
+
+.pill-recovered {
+  background: var(--soft);
+  color: var(--green);
+  border: 1px solid color-mix(in srgb, var(--green) 32%, transparent);
+}
+
+.pill-stale {
+  background: var(--warning-bg);
+  color: var(--warn);
+  border: 1px solid color-mix(in srgb, var(--warn) 36%, transparent);
+}
+
+.situation-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.situation-copy strong {
+  font-size: 13.5px;
+  font-weight: 660;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+.situation-copy span {
+  font-size: 12.5px;
+  color: var(--subtle);
+  line-height: 1.4;
+}
+
+.situation-kpis {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 11px;
+  border-radius: 8px;
+  background: var(--muted);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--subtle);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.situation-kpis b {
+  color: var(--ink);
+  margin-left: 2px;
+}

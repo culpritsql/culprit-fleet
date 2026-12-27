@@ -1,5 +1,8 @@
+import { LazySql } from "./viewers";
+import type { NativePublishedPage, Publication } from "./nativePublished";
+import { changeTime } from "./changeTime";
 import { evidenceKey, evidenceLabel } from "./evidenceIdentity";
-import { lazy, Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import {
   Check,
   CheckCircle2,
@@ -7,58 +10,38 @@ import {
   Copy,
   Fingerprint,
   GitCommitHorizontal,
-  ShieldCheck,
   Sparkles,
   Wrench,
 } from "lucide-react";
-import type { WindowPublishedAnalysis } from "../../vendor/culprit/app/src/gen/WindowPublishedAnalysis";
+import type { CheckStatus } from "../../vendor/culprit/app/src/gen/CheckStatus";
 import type { WindowPublishedFinding } from "../../vendor/culprit/app/src/gen/WindowPublishedFinding";
 import type { WindowPublishedChange } from "../../vendor/culprit/app/src/gen/WindowPublishedChange";
-import type { EventKind } from "../../vendor/culprit/app/src/gen/EventKind";
-import type { Category } from "../../vendor/culprit/app/src/gen/Category";
 import type { DiagnosticEvidenceRef } from "../../vendor/culprit/app/src/gen/DiagnosticEvidenceRef";
 import type { PublishedResourceSelector, WarehouseConnectionRef } from "./api";
 import { caseEvidence } from "./caseFacts";
 import { IncidentParticipants } from "./IncidentParticipants";
 import { Evidence } from "./Evidence";
 import { pct, quantity, stamp } from "./shared";
-import { w } from "./i18n";
+import { w, type Words } from "./i18n";
 
-const LazySql = lazy(async () => {
-  const [mod] = await Promise.all([
-    import("@culpritsql/plan-viewer"),
-    import("@culpritsql/plan-viewer/styles.css"),
-  ]);
-  return { default: mod.Sql };
-});
-
-export type PublishedArea = "changes" | "operations" | "schema";
 type Scope = {
   connection: WarehouseConnectionRef;
   resource: PublishedResourceSelector;
 };
 
-const schemaChanges = new Set<EventKind>([
-  "index",
-  "table",
-  "statistics",
-  "code",
-]);
-const schemaFindings = new Set<Category>(["indexes"]);
-const operationalChanges = new Set<EventKind>([
-  "restart",
-  "throttle",
-  "job-execution",
-  "version",
-  "native-event",
-  "setting",
-  "stats-reset",
-]);
-const operationalFindings = new Set<Category>([
-  "maintenance",
-  "posture",
-  "configuration",
-]);
+function RecordedAt({ origin }: { origin: Publication }) {
+  return (
+    <span className="case-meta-pill">
+      {w.publishedAt} <time dateTime={origin.recordedAt}>{stamp(origin.recordedAt)}</time>
+      {origin.rules && origin.rules !== "presentation-only" && (
+        <span>
+          {" "}
+          · {w.publishedRules} {origin.rules}
+        </span>
+      )}
+    </span>
+  );
+}
 
 function severityTone(sev: string): "danger" | "warn" | "neutral" {
   if (sev === "high" || sev === "critical") return "danger";
@@ -67,45 +50,48 @@ function severityTone(sev: string): "danger" | "warn" | "neutral" {
 }
 
 function CopySqlButton({ sql }: { sql: string }) {
-  const [copied, setCopied] = useState(false);
+  const [feedback, setFeedback] = useState<"copied" | "failed" | null>(null);
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = window.setTimeout(() => setFeedback(null), 2000);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(sql);
+      setFeedback("copied");
+    } catch {
+      setFeedback("failed");
+    }
+  }
+
   return (
-    <button
-      type="button"
-      className="chip copy-sql-btn"
-      onClick={() => {
-        navigator.clipboard?.writeText(sql);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1800);
-      }}
-    >
-      {copied ? <Check size={12} /> : <Copy size={12} />}
-      {copied ? "Copied" : "Copy SQL"}
+    <button className="chip copy-sql-btn" type="button" onClick={copy} aria-live="polite">
+      {feedback === "copied" ? <Check size={12} /> : <Copy size={12} />}
+      {feedback === "copied" ? w.copied : feedback === "failed" ? w.copyFailed : w.copySql}
     </button>
   );
 }
 
-function References({
-  references,
-  scope,
-}: {
-  references: DiagnosticEvidenceRef[];
-  scope: Scope;
-}) {
-  const [selected, select] = useState<DiagnosticEvidenceRef | null>(null);
+function References({ references, scope }: { references: DiagnosticEvidenceRef[]; scope: Scope }) {
+  const [selectedKey, select] = useState<string | null>(null);
+  const selected = references.find((ref) => evidenceKey(ref) === selectedKey);
   if (!references.length) return null;
   return (
     <div className="diag-refs">
       <div className="diag-ref-buttons">
         {references.map((ref) => {
           const key = evidenceKey(ref);
-          const active = selected !== null && evidenceKey(selected) === key;
+          const active = selectedKey === key;
           return (
             <button
               type="button"
               className="chip"
               data-active={active}
               key={key}
-              onClick={() => select(active ? null : ref)}
+              aria-pressed={active}
+              onClick={() => select(active ? null : key)}
             >
               <Fingerprint size={12} />
               {ref.stream} · {evidenceLabel(ref)}
@@ -113,29 +99,26 @@ function References({
           );
         })}
       </div>
-      {selected && (
-        <Evidence key={evidenceKey(selected)} {...scope} reference={selected} />
-      )}
+      {selected && <Evidence key={evidenceKey(selected)} {...scope} reference={selected} />}
     </div>
   );
 }
 
 function PublishedFinding({
   item,
+  origin,
   scope,
 }: {
+  origin: Publication;
   item: WindowPublishedFinding;
   scope: Scope;
 }) {
   const { finding, inputs, case: answer } = item.finding;
-  const references = new Map(
-    [...inputs, ...caseEvidence(answer)].map((ref) => [evidenceKey(ref), ref]),
-  );
+  const references = new Map([...inputs, ...caseEvidence(answer)].map((ref) => [evidenceKey(ref), ref]));
   const tone = severityTone(finding.severity);
   const metrics = finding.metrics ?? [];
   const qual = item.placement.qualification;
-  const showQual =
-    qual && qual !== "Original native clock unavailable" ? qual : null;
+  const showQual = qual && qual !== "Original native clock unavailable" ? qual : null;
 
   return (
     <article className={`diag-card diag-${tone}`}>
@@ -144,14 +127,13 @@ function PublishedFinding({
           <span className={`severity-pill sev-${tone}`}>
             {(finding.severity ?? "info").toUpperCase()}
           </span>
-          {finding.category && (
-            <span className="category-pill">{finding.category}</span>
-          )}
+          {finding.category && <span className="category-pill">{finding.category}</span>}
           {finding.confidence && (
             <span className="case-meta-pill">
-              {finding.confidence} confidence
+              {w.publishedConfidence} {finding.confidence}
             </span>
           )}
+          <RecordedAt origin={origin} />
         </div>
         {showQual && <small className="diag-qual">{showQual}</small>}
       </div>
@@ -164,19 +146,13 @@ function PublishedFinding({
           {metrics.slice(0, 5).map((m, idx) => (
             <span key={idx} className="diag-metric-chip">
               <small>{m.label}</small>
-              <b>
-                {m.text ??
-                  (m.unit === "ratio" ? pct(m.value * 100) : quantity(m.value))}
-              </b>
+              <b>{m.text ?? (m.unit === "ratio" ? pct(m.value * 100) : quantity(m.value))}</b>
             </span>
           ))}
         </div>
       )}
 
-      <details
-        className="diag-guidance"
-        open={finding.severity === "high"}
-      >
+      <details className="diag-guidance" open={finding.severity === "high"}>
         <summary>
           <Sparkles size={13} />
           <span>{w.guidance}</span>
@@ -229,15 +205,16 @@ function PublishedFinding({
 
 function PublishedChange({
   item,
+  origin,
   scope,
 }: {
+  origin: Publication;
   item: WindowPublishedChange;
   scope: Scope;
 }) {
   const event = item.change.change;
   const qual = item.placement.qualification;
-  const showQual =
-    qual && qual !== "Original native clock unavailable" ? qual : null;
+  const showQual = qual && qual !== "Original native clock unavailable" ? qual : null;
 
   return (
     <article className="change-event-card">
@@ -249,14 +226,13 @@ function PublishedChange({
           <span className="category-pill">{event.kind}</span>
           <span className="change-time">
             <Clock3 size={12} />
-            {stamp(event.at)}
+            {changeTime(event)}
           </span>
+          <RecordedAt origin={origin} />
           {event.object && <code className="sha-pill">{event.object}</code>}
           {event.job_execution?.status && (
             <span
-              className={`status ${
-                event.job_execution.status === "failed" ? "danger" : "observed"
-              }`}
+              className={`status ${event.job_execution.status === "failed" ? "danger" : "observed"}`}
             >
               <i />
               {event.job_execution.status}
@@ -272,112 +248,69 @@ function PublishedChange({
   );
 }
 
-export function PublishedAnalysis({
-  analysis,
-  area,
-  scope,
-}: {
-  analysis: WindowPublishedAnalysis;
-  area: PublishedArea;
-  scope: Scope;
-}) {
-  const findings = analysis.findings.filter(
-    ({ finding }) =>
-      area === "changes" ||
-      (area === "schema" ? schemaFindings : operationalFindings).has(
-        finding.finding.category,
-      ),
-  );
-  const changes = analysis.changes.filter(
-    ({ change }) =>
-      area === "changes" ||
-      (area === "schema" ? schemaChanges : operationalChanges).has(
-        change.change.kind,
-      ),
-  );
-  const checks = analysis.context.description.finding_evaluations.checks;
-  const cleanLimitations = analysis.limitations.filter(
-    (r) => r !== "Original schema context unavailable",
-  );
+const checkLabels = {
+  assessed: "checkAssessed",
+  findings: "checkFound",
+  unavailable: "checkUnavailable",
+  "insufficient-evidence": "checkInsufficient",
+  "not-applicable": "checkNotApplicable",
+} as const satisfies Record<CheckStatus, keyof Words>;
 
+function CheckCoverage({ page }: { page: NativePublishedPage }) {
+  if (!page.coverage.length) return null;
   return (
-    <div className="analysis-snapshot-block">
-      <div className="analysis-snapshot-bar">
-        <span>
-          <ShieldCheck size={14} />
-          <strong>{w.publishedAt}</strong> ·{" "}
-          {stamp(analysis.context.description.recorded_at)}
-        </span>
-        {analysis.context.description.rules_version &&
-          analysis.context.description.rules_version !==
-            "presentation-only" && (
-            <span className="case-meta-pill">
-              Rules {analysis.context.description.rules_version}
-            </span>
-          )}
-      </div>
-
-      {findings.length > 0 && (
-        <div className="diag-list">
-          {findings.map((item) => (
-            <PublishedFinding
-              key={item.finding.finding.id}
-              item={item}
-              scope={scope}
-            />
-          ))}
-        </div>
-      )}
-
-      {changes.length > 0 && (
-        <div className="change-event-list">
-          {changes.map((item) => (
-            <PublishedChange
-              key={item.change.change.id}
-              item={item}
-              scope={scope}
-            />
-          ))}
-        </div>
-      )}
-
-      {!findings.length && !changes.length && (
-        <div className="empty-state-box">
-          <p className="muted">{w.noMatchingFacts}</p>
-        </div>
-      )}
-
-      {checks.length > 0 && (
-        <details className="verified-checks-details">
-          <summary>
-            <CheckCircle2 size={14} />
-            <span>
-              Evaluated diagnostic checks ({checks.length} checks verified)
-            </span>
-          </summary>
+    <details className="verified-checks-details">
+      <summary>
+        {w.checkCoverage} · {w.publishedChecks} ({quantity(page.distinctAssessed)})
+      </summary>
+      {page.coverage.map(({ origin, item: checks }) => (
+        <div key={origin.key} className="analysis-snapshot-block">
+          <div className="analysis-snapshot-bar">
+            <RecordedAt origin={origin} />
+          </div>
           <div className="verified-checks-grid">
-            {checks.map((chk) => (
-              <div key={chk.check} className="verified-check-chip">
-                <i
-                  className={`check-dot dot-${
-                    chk.status === "assessed" || chk.status === "findings"
-                      ? "healthy"
-                      : "degraded"
-                  }`}
-                />
-                <span>{chk.check.replace(/_/g, " ")}</span>
-                <small>{chk.status}</small>
+            {checks.map(({ check, status, reason }) => (
+              <div key={check} className="verified-check-chip" title={reason ?? undefined}>
+                <span>{check.replace(/_/g, " ")}</span>
+                <small>{w[checkLabels[status]]}</small>
               </div>
             ))}
           </div>
-        </details>
-      )}
-
-      {cleanLimitations.map((reason, i) => (
-        <p className="muted" key={i}>
-          {reason}
-        </p>
+        </div>
       ))}
-    </div>
+    </details>
+  );
+}
+
+export function PublishedAnalysis({ page, scope }: { page: NativePublishedPage; scope: Scope }) {
+  return (
+    <>
+      {page.findings.length > 0 && (
+        <div className="diag-list">
+          {page.findings.map(({ origin, item }) => (
+            <PublishedFinding
+              key={JSON.stringify([origin.key, item.finding.finding.id])}
+              origin={origin}
+              item={item}
+              scope={scope}
+            />
+          ))}
+        </div>
+      )}
+      {page.changes.length > 0 && (
+        <div className="change-event-list">
+          {page.changes.map(({ origin, item }) => (
+            <PublishedChange
+              key={JSON.stringify([origin.key, item.change.change.id])}
+              origin={origin}
+              item={item}
+              scope={scope}
+            />
+          ))}
+        </div>
+      )}
+      {!page.findings.length && !page.changes.length && <p className="muted">{w.noMatchingFacts}</p>}
+      <CheckCoverage page={page} />
+    </>
   );
 }

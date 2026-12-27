@@ -1,0 +1,153 @@
+// Pick a comparable revision of each overlapping native interval. An interval
+// is indivisible. A retry or late publication must never add its counts twice.
+// Keep room for a continuation row and the Kusto control frames. Use
+// the declared delivery sizes to bound detail scans before opening them.
+let MaxRows = 9999;
+let MaxResultBytes = 14 * 1024 * 1024;
+let QueryHistory = Published
+    | where ResourceId == SelectedResourceId and Engine == SelectedEngine and DatabaseIdentified and RangeKind == 'native-interval'
+    | where IntervalFrom < pUntil
+    | extend Observation=parse_json(SourceDescription).observation
+    | where tostring(Observation.kind) == 'query-history'
+    // A disputed range cannot supply a payload. Preserve its revision position
+    // so an unambiguous later capture can still supersede it.
+    | summarize take_any(*) by SourceId, IntervalId, RangeId, IntervalFrom, IntervalUntil, OutboxId, OwnerEpoch, CaptureSequence
+    // Both the hint and the selected revision must represent the same
+    // closed native interval. Keep failed heads in the revision ordering.
+    | extend Native=Observation.data.interval
+    | extend Bound=coalesce(MarkerTrusted and HasIntervalId and isnotempty(IntervalId) and isnotempty(SourceId) and isnotempty(ObservationId)
+        and isnotempty(OutboxId) and OwnerEpoch > 0 and CaptureSequence > 0
+        and IntervalFrom < IntervalUntil and IntervalUntil <= CollectedUntil
+        and extract_json("$.observation.data.interval.native_id",SourceDescription,typeof(string)) == IntervalId
+        and todatetime(Native.from) == IntervalFrom and todatetime(Native.until) == IntervalUntil, false);
+let Candidates = materialize(QueryHistory
+    | where IntervalUntil > pFrom
+    | project ResourceId,SourceId,IntervalId,RangeId,Bound,SourceDescription,ReferencesComplete,ObservationId,ManifestSha256,OutboxId,OwnerEpoch,CaptureSequence,IntervalFrom,IntervalUntil,CollectedUntil,Batches,DeliveredRows,Engine,
+        WaitCapture=tostring(Observation.data.waits.capture));
+
+// A prior marker is a navigation hint only. Even an incomplete overlapping
+// delivery suppresses it. Older rows never enter the physical detail reads.
+let LatestInterval = QueryHistory
+    | where toscalar(Candidates | count) == 0 and IntervalUntil <= pFrom
+    | order by OwnerEpoch desc, CaptureSequence desc, RangeId asc
+    | extend Priority=row_number()
+    | summarize Versions=count(), Positions=make_set(strcat(OwnerEpoch,'/',CaptureSequence)),
+        Queues=make_set(OutboxId,2), Starts=make_set(IntervalFrom,2), Ends=make_set(IntervalUntil,2),
+        Until=max(IntervalUntil), arg_min(Priority, Bound) by SourceId, IntervalId
+    | extend Eligible=Bound and array_length(Positions) == Versions and array_length(Queues) == 1
+        and array_length(Starts) == 1 and array_length(Ends) == 1
+    | summarize Invalid=countif(not(coalesce(Eligible,false))), Starts=make_set(todatetime(Starts[0]),2) by Until
+    | top 1 by Until desc
+    | where Invalid == 0 and array_length(Starts) == 1
+    | project RangeId='', Bucket=Until, Scan=true, Kind='latest_interval',
+        Data=tostring(bag_pack('from',todatetime(Starts[0]),'until',Until));
+
+// The pair (owner epoch, sequence) orders revisions within one outbox.
+// A shared position, mixed queue or changed boundary invalidates the interval.
+let Selected = materialize(Candidates
+    | order by OwnerEpoch desc, CaptureSequence desc, RangeId asc
+    | extend Priority=row_number()
+    | summarize Versions=count(), Positions=make_set(strcat(OwnerEpoch,'/',CaptureSequence)),
+        Queues=make_set(OutboxId,2), Starts=make_set(IntervalFrom,2), Ends=make_set(IntervalUntil,2),
+        arg_min(Priority, *) by ResourceId, SourceId, IntervalId
+    | extend Comparable=Bound and array_length(Queues) == 1 and array_length(Positions) == Versions
+        and array_length(Starts) == 1 and array_length(Ends) == 1
+    | project RangeId, SourceId, IntervalId, IntervalFrom, IntervalUntil, CollectedUntil, Comparable, WaitCapture, Engine,
+        Batches, DeliveredRows, SourceDescription, ReferencesComplete, ObservationId, ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence
+    | order by IntervalFrom desc, RangeId asc
+    | extend Scan=row_cumsum(1 + max_of(DeliveredRows,0)) <= MaxRows or row_number() == 1
+    | where Scan or prev(Scan,1,true));
+let Start = toscalar(Candidates | summarize min(CollectedUntil));
+// Resolve every delivery once for the chosen revisions. A missing runtime
+// batch must never look like an hour of quiet traffic.
+let Streams = datatable(Kind:string, TableName:string, StreamName:string) [
+    'runtime','CulpritQueryRuntimeV1','query-runtime',
+    'wait','CulpritQueryWaitsV1','query-waits',
+    'sql','CulpritQueryDefinitionsV1','query-definitions',
+    'plan','CulpritPlanDefinitionsV1','plan-definitions'
+];
+let RequiredStreams = toscalar(Streams | count);
+let Headers = materialize(Selected
+    | where Scan and Comparable
+    | extend JoinKey=1
+    | join kind=inner (Streams | extend JoinKey=1) on JoinKey
+    | mv-apply Batch=parse_json(Batches) on (
+        where tobool(Batch.delivery_required) and tostring(Batch.table) == TableName
+        | summarize Expected=sum(tolong(Batch.rows)))
+    | project Kind, RangeId, TableName, StreamName, Expected, DeliveredRows, IntervalFrom, Batches, ReferencesComplete,
+        CollectedUntil, ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence,
+        Binding=tostring(pack_array(Engine,SourceId,IntervalId,ObservationId)));
+let Reads = Selected | where Scan and Comparable | project RangeId;
+// Identity qualifiers may contain exact timestamps. Keep that JSON in its
+// original string form and decode it alongside the owner's native payload.
+let Runtime = CulpritQueryRuntimeV1
+    | where ContractId == pContract and ResourceId == SelectedResourceId and CollectedUntil between (Start .. pAsOf)
+    | where RangeId in (Reads)
+    | distinct *
+    | mv-apply M=parse_json(Metrics) on (
+        where tostring(M.key.kind) in ('duration','cpu-time','logical-reads','physical-reads','rows')
+        | summarize Measures=make_list(M,6))
+    | project Kind='runtime', RangeId, BatchId, RowOrdinal, CollectedUntil, ResourceKind, SchemaDigest, ReferencesComplete,
+        ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence, Available=true,
+        Binding=tostring(pack_array(Engine,SourceId,IntervalId,ObservationId)),
+        Data=bag_pack('range',RangeId,'source',SourceId,'cohort',parse_json(NativeCohort),'dimensions',parse_json(NativeDimensions),'identities',NativeReferences,'query',QueryDefinitionId,'plan',PlanDefinitionId,
+        'executions',tostring(Executions),'first',FirstExecutionAt,'last',LastExecutionAt,'forced',IsForced,'metrics',Measures);
+let Waits = CulpritQueryWaitsV1
+    | where ContractId == pContract and ResourceId == SelectedResourceId and CollectedUntil between (Start .. pAsOf)
+    | where RangeId in (Reads)
+    | distinct *
+    | project Kind='wait', RangeId, BatchId, RowOrdinal, CollectedUntil, ResourceKind, SchemaDigest, ReferencesComplete,
+        ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence, Available=true,
+        Binding=tostring(pack_array(Engine,SourceId,IntervalId,ObservationId)),
+        Data=bag_pack('range',RangeId,'cohort',parse_json(NativeCohort),'dimensions',parse_json(NativeDimensions),'query',QueryDefinitionId,
+        'category',coalesce(WaitCategoryDescription,WaitCategory),'unit',bag_pack('kind',TimeUnit),'total',parse_json(TotalWait));
+let Statements = CulpritQueryDefinitionsV1
+    | where ContractId == pContract and ResourceId == SelectedResourceId and CollectedUntil between (Start .. pAsOf)
+    | where RangeId in (Reads)
+    | distinct *
+    | project Kind='sql', RangeId, BatchId, RowOrdinal, CollectedUntil, ResourceKind, SchemaDigest, ReferencesComplete,
+        ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence, Available=SqlPayloadState == 'available',
+        Binding=tostring(pack_array(Engine,SourceId,IntervalId,ObservationId)),
+        Data=bag_pack('range',RangeId,'source',SourceId,'id',DefinitionId,'fields',pack_array(
+        DefinitionId,NativeQueryId,NativeIdentity,QueryVariantFamily,StatementOrigin,HasMonitoringTemplateId,MonitoringTemplateId,
+        CompilationContext,CompilationContextAvailable,tostring(NativeSourceTextBytes),SqlPayloadState,HasSqlPayloadSha256,
+        SqlPayloadSha256,SqlRedactionVersion,HasSqlPayloadUnavailableReason,SqlPayloadUnavailableReason,DefinitionPayloads));
+let Plans = CulpritPlanDefinitionsV1
+    | where ContractId == pContract and ResourceId == SelectedResourceId and CollectedUntil between (Start .. pAsOf)
+    | where RangeId in (Reads)
+    | distinct *
+    | project Kind='plan', RangeId, BatchId, RowOrdinal, CollectedUntil, ResourceKind, SchemaDigest, ReferencesComplete,
+        ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence, Available=PlanPayloadState == 'available',
+        Binding=tostring(pack_array(Engine,SourceId,IntervalId,ObservationId)),
+        Data=bag_pack('range',RangeId,'id',DefinitionId,'query',QueryDefinitionId,'native',NativeIdentity,
+        'reference',bag_pack('stream','plan-definitions','native_key',bag_pack('kind','plan-definition','data',DefinitionId),
+        'capture',bag_pack('observation_id',ObservationId,'revision',bag_pack('outbox_id',OutboxId,'owner_epoch',tostring(OwnerEpoch),'sequence',tostring(CaptureSequence))),
+        'manifest_sha256',ManifestSha256,'source_scope_id',SourceId,'batch_id',BatchId,'record_id',RecordId,
+        'payload_sha256',NativePayloadDigest,'representation_version',RepresentationVersion,'row_ordinal',RowOrdinal));
+let Rows = materialize(union Runtime,Waits,Statements,Plans);
+let Checked = CheckDeliveries(Headers, Rows)
+    | join kind=inner (Headers | project Kind, RangeId, Expected, DeliveredRows, IntervalFrom) on RangeId, Kind
+    | summarize Accepted=countif(Complete), Total=sum(Expected), Runtime=sumif(Expected,Kind=='runtime'),
+        Waits=sumif(Expected,Kind=='wait') by RangeId, DeliveredRows, IntervalFrom
+    | project RangeId, Bucket=IntervalFrom, Runtime, Waits, Complete=Accepted == RequiredStreams and Total == DeliveredRows;
+// Emit the selected interval even for a missing batch or an ambiguous lease.
+// Unavailable SQL and plans count toward delivery but cannot supply a payload.
+union (Selected | extend Kind='interval'),
+    (Rows | where Available | project Kind, RangeId, Data)
+| join kind=leftouter Checked on RangeId
+| where Kind == 'interval' or Complete
+| project RangeId, Bucket=coalesce(IntervalFrom,Bucket), Scan=coalesce(Scan,true), Kind, Data=tostring(iff(Kind == 'interval', bag_pack(
+    'range', RangeId, 'source', SourceId, 'interval_id', IntervalId, 'from', IntervalFrom, 'until', IntervalUntil,
+    'description', SourceDescription, 'references', ReferencesComplete,
+    'original', bag_pack('capture', bag_pack('observation_id', ObservationId,
+        'revision', bag_pack('outbox_id', OutboxId, 'owner_epoch', tostring(OwnerEpoch), 'sequence', tostring(CaptureSequence))),
+        'manifest_sha256', ManifestSha256, 'source_scope_id', SourceId),
+    'collected', CollectedUntil, 'engine', Engine, 'comparable', coalesce(Comparable and Complete, false),
+    'runtime', coalesce(Runtime, long(0)), 'waits', coalesce(Waits, long(0)), 'capture', WaitCapture), Data))
+| union LatestInterval
+// Order only bounded display rows. Return one cutoff marker if a time
+// group would cross either budget. Fleet drops that entire time group.
+| order by Bucket desc, Scan asc, Kind asc, RangeId asc
+| extend Fits=row_number() <= MaxRows and row_cumsum(iff(Scan,string_size(tostring(pack_array(Kind,Data)))+2,MaxResultBytes+1)) <= MaxResultBytes
+| where Fits or prev(Fits,1,true)
+| project Kind=iff(Fits,Kind,"earlier"), Data=iff(Fits,Data,tostring(Bucket))

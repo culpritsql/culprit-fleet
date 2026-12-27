@@ -1,0 +1,218 @@
+.regional-fleet .region-gap,
+.regional-fleet .region-loading {
+  display: inline-block;
+  margin-inline-start: 0.65rem;
+  color: var(--warn);
+  font-size: 0.79rem;
+}
+
+.regional-fleet .region-loading,
+.regional-fleet .region-triage small {
+  color: var(--subtle);
+}
+
+.regional-fleet .scale-units-toolbar .chip {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.regional-fleet .scale-units-toolbar .switcher {
+  margin-left: auto;
+}
+
+.regional-fleet .region-summary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  margin: 0 0 14px;
+  padding: 14px 0;
+  row-gap: 14px;
+}
+
+.regional-fleet .region-summary div {
+  padding: 0 18px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 5px;
+  overflow-wrap: anywhere;
+}
+
+.regional-fleet .region-summary div + div {
+  border-inline-start: 1px solid var(--line);
+}
+
+.regional-fleet .region-summary dt,
+.regional-fleet .region-card small {
+  color: var(--subtle);
+  font-size: 12px;
+}
+
+.regional-fleet .region-summary dd {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+}
+
+.regional-fleet .region-card {
+  padding: 14px 16px;
+  gap: 10px;
+  overflow-wrap: anywhere;
+  min-height: 164px;
+}
+
+.regional-fleet .region-card h2 {
+  margin: 2px 0 0;
+  font-size: 17px;
+}
+
+.regional-fleet .region-card .db-link {
+  font-size: 12px;
+  align-self: center;
+  flex-shrink: 0;
+  max-width: 46%;
+  white-space: normal;
+}
+
+.regional-fleet .region-stats {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+}
+
+.regional-fleet .region-stats dd {
+  font-size: 16px;
+}
+
+.regional-fleet .region-stats div {
+  padding-top: 5px;
+}
+
+.regional-fleet .region-card small {
+  margin-top: auto;
+}
+
+.regional-fleet .region-matrix :is(td, th) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 100px;
+}
+
+.regional-fleet .region-matrix tbody th {
+  color: var(--ink);
+  text-transform: none;
+  font-size: 13px;
+  letter-spacing: normal;
+  background: none;
+}
+
+.regional-fleet .region-triage {
+  margin-top: 16px;
+}
+
+.regional-fleet .region-triage .panel-head {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.regional-fleet .region-triage .fleet-controls {
+  min-width: 0;
+}
+
+.regional-fleet .triage-row {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.7fr) 150px auto;
+  padding: 11px 16px;
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+
+.regional-fleet .triage-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.regional-fleet .triage-row.triage-critical {
+  box-shadow: inset 3px 0 var(--danger);
+}
+
+.regional-fleet .triage-target-meta time {
+  font-variant-numeric: tabular-nums;
+}
+
+.regional-fleet .region-signals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  color: var(--subtle);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.regional-fleet .region-signals span:first-child {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 580;
+}
+
+.regional-fleet .triage-cta {
+  color: var(--accent);
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  font-size: 12px;
+  padding-inline: 5px;
+}
+
+@media (max-width: 960px) {
+  .regional-fleet .triage-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  }
+}
+
+@media (max-width: 700px) {
+  .regional-fleet .page-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+  }
+
+  .regional-fleet .region-summary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .regional-fleet .region-summary div {
+    padding-inline: 12px;
+  }
+
+  .regional-fleet .region-summary div:nth-child(4) {
+    border: 0;
+  }
+
+  .regional-fleet .triage-row {
+    grid-template-columns: minmax(0, 1fr) fit-content(40%);
+    gap: 8px;
+  }
+
+  .regional-fleet .region-signals {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .regional-fleet .triage-cta {
+    min-width: 0;
+    white-space: normal;
+  }
+
+  .regional-fleet .region-triage .fleet-controls {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .regional-fleet .region-triage .search-box {
+    flex-grow: 1;
+    min-width: 0;
+    max-width: 100%;
+  }
+}

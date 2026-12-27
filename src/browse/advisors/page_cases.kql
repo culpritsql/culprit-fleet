@@ -1,0 +1,32 @@
+// Exercise byte limits with small pages and private, synthetic answers.
+let PerKind=3;
+let ListBytes=8192;
+let SelectedEngine="mssql";
+let LongSummary=strrep("対象 ",400);
+let LongTitle=strrep("orders ",80);
+let LongAction=strrep("Check the plan. ",70);
+let LongVerification=tostring(pack_array(strrep("Measure time. ",180)));
+let EventClock=(raw:string) { todatetime(raw) };
+let Result=materialize(
+    datatable(Kind:string, Id:string, Severity:string, Score:real)
+    [
+        "finding","small","low",99.0,
+        "finding","overflow","medium",9.0,
+        "finding","long","high",1.0,
+        "finding","outside","low",1.0,
+        "change","event","",0.0
+    ]
+    | extend Visible=true, Incomplete=false, Inactive=false, Latest=true, Complete=true,
+        ComparisonGap=false, Covered=1, Versions=1, RecordedAt=datetime(2026-01-02T03:04:05Z),
+        Title=iff(Id == "long",LongTitle,Id), Category="queries", At="", Occurrence="",
+        Summary=case(Id == "long",LongSummary,Id == "overflow",strrep("b",2000),"short"),
+        Action=iff(Id == "long",LongAction,""), Verification=iff(Id == "long",LongVerification,"[]")
+    $PAGE
+);
+Result
+| summarize LongAnswers=countif(Id=="long" and Summary==LongSummary and Title==LongTitle
+    and Action==LongAction and Verification==LongVerification),
+    Changes=countif(Id=="event"), Findings=countif(Kind=="finding"), Status=take_anyif(Coverage,Kind=="coverage")
+| extend S=parse_json(Status)
+| project Preserved=LongAnswers==1, Priority=Findings==1, Independent=Changes==1 and not(tobool(S.changes_incomplete)),
+    Bounded=tobool(S.findings_incomplete) and tolong(S.findings_total)==4

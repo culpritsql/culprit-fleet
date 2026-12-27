@@ -1,0 +1,115 @@
+// The observation selects findings and coverage. A later analysis can carry
+// a comparison or an episode that started inside (or before) the window.
+let Heads = materialize(Published
+    | where isnotempty(SelectedResourceId) and ResourceId == SelectedResourceId and Engine == SelectedEngine
+    | where CollectedUntil >= pFrom and isnotempty(AnalysisId)
+    | extend Observed=ObservedFrom < pUntil and (ObservedUntil > pFrom or ObservedFrom >= pFrom)
+    | extend Observation=parse_json(SourceDescription).observation, Coverage=parse_json(OutputCoverage)
+    | extend ExpectedFindings=tolong(Observation.data.counts.findings), ExpectedChanges=tolong(Observation.data.counts.changes),
+        HasFindings=tostring(Coverage.findings.state) == "evaluated", HasChanges=tostring(Coverage.changes.state) == "evaluated"
+    | extend Trusted=MarkerTrusted and ReferencesComplete and tostring(Observation.kind) == "derived-diagnosis"
+        and isnotempty(JudgedSourceId) and isnotnull(JudgedReadUntil) and isnotnull(RecordedAt) and RecordedAt <= pAsOf
+        and ExpectedFindings >= 0 and ExpectedChanges >= 0
+        and DeliveredRows == ExpectedFindings + ExpectedChanges + tolong(Observation.data.counts.incidents),
+        InputGap=not(coalesce(tobool(Observation.data.input_read_complete),false)),
+        UnsavedFindings=coalesce(array_length(bag_keys(Observation.data.left_out.findings)),0) > 0
+    | summarize Interpretations=count(), InWindow=countif(Observed), DisputedCopies=countif(not(MarkerTrusted)),
+        take_any(RangeId, AnalysisId, CollectedUntil, Trusted, InputGap, UnsavedFindings,
+        ReferencesComplete, Batches, ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence,
+        ExpectedFindings, ExpectedChanges, HasFindings, HasChanges) by JudgedSourceId, JudgedReadUntil, RecordedAt
+    | summarize arg_max(RecordedAt, *) by JudgedSourceId, JudgedReadUntil
+    // A clean evaluation replaces older findings. Keep every comparison
+    // because a later quiet window must not erase a change event.
+    | mv-expand Kind=dynamic(["finding","change"]) to typeof(string)
+    | extend Expected=iff(Kind == "finding", ExpectedFindings, ExpectedChanges),
+        Evaluated=iff(Kind == "finding", HasFindings, HasChanges)
+    | extend Observed=InWindow > 0
+    | where Evaluated or Expected > 0 or DisputedCopies > 0
+    | where Observed or (Kind == "change" and Expected > 0)
+    | order by Kind asc, JudgedSourceId asc, JudgedReadUntil desc
+    | extend Evaluation=row_number(1, Kind != prev(Kind) or JudgedSourceId != prev(JudgedSourceId))
+    | where Kind == "change" or Evaluation == 1
+    | project Kind, RangeId, AnalysisId, JudgedReadUntil, RecordedAt, CollectedUntil, Expected, Observed,
+        ReferencesComplete, Batches, ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence,
+        TableName=iff(Kind == "finding","CulpritFindingsV1","CulpritChangesV1"),
+        StreamName=iff(Kind == "finding","derived-findings","derived-changes"),
+        Binding=tostring(pack_array(SelectedEngine,pDatabase,AnalysisId,JudgedReadUntil,RecordedAt)),
+        Limited=InputGap or (Kind == "finding" and UnsavedFindings),
+        Valid=coalesce(Trusted and Evaluated and Interpretations == 1,false));
+// Apply publication membership to the selected ranges only. The physical
+// DISTINCT precedes projection so two copies differing only in a detail or
+// a receipt still conflict. No original text or detail leaves ADX.
+let Findings = CulpritFindingsV1
+    | where ContractId == pContract and ResourceId == SelectedResourceId and CollectedUntil between (pFrom .. pAsOf)
+    | where RangeId in (Heads | where Valid and Kind == "finding" | project RangeId)
+    | distinct *
+    | project Kind="finding", RangeId, BatchId, RowOrdinal, AnalysisId, ResourceKind, Engine, DatabaseSelector,
+        SchemaDigest, ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence, ReferencesComplete, CollectedUntil, JudgedReadUntil, RecordedAt,
+        Id=CaseId, Title, Summary, Category, Severity, At="", Inactive, Score,
+        Action=extract_json("$.summary",DeveloperAction,typeof(string)), Verification,
+        Occurrence="", InWindow=true, ValidDetails=HasDatabaseSelector;
+// ADX datetime rounds native nanoseconds. Compare explicit UTC timestamps as
+// calendar seconds followed by nine fractional digits, including at a window edge.
+let EventClock = (raw:string) {
+    let Stamp=extract(@"^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9}0*)?(?:[Zz]|[+-]00:00)$",0,raw);
+    let Whole=format_datetime(todatetime(substring(Stamp,0,19)),"yyyyMMddHHmmss");
+    let Fraction=substring(strcat(extract(@"\.([0-9]+)",1,Stamp),"000000000"),0,9);
+    iff(isnotempty(Whole),todecimal(strcat(Whole,Fraction)),decimal(null))
+};
+let WindowStart=todecimal(strcat(format_datetime(pFrom,"yyyyMMddHHmmssfffffff"),"00"));
+let WindowEnd=todecimal(strcat(format_datetime(pUntil,"yyyyMMddHHmmssfffffff"),"00"));
+// Changed* are original strings with separate presence bits. Only the retained
+// event contains minor. Bind it to these fields before trusting the flag.
+let Changes = CulpritChangesV1
+    | where ContractId == pContract and ResourceId == SelectedResourceId and CollectedUntil between (pFrom .. pAsOf)
+    | where RangeId in (Heads | where Valid and Kind == "change" | project RangeId)
+    | distinct *
+    | extend Event=parse_json(Details)["change"], Moment=EventClock(ChangedAt)
+    | extend Start=iff(HasChangedAfter,EventClock(ChangedAfter),Moment),
+        End=iff(HasChangedUntil,EventClock(ChangedUntil),Moment)
+    | extend ValidDetails=HasDatabaseSelector and DetailState == "retained" and hash_sha256(Details) == DetailSha256
+        and ChangeId == tostring(Event.id) and ChangeKind == tostring(Event.kind)
+        and OriginalSource == tostring(Event.source) and gettype(Event.minor) == "bool"
+        and HasAction == isnotempty(Action) and HasAction == isnotnull(Event.action) and Action == tostring(Event.action)
+        and HasChangedAfter == isnotempty(ChangedAfter) and HasChangedAfter == isnotnull(Event.after)
+        and HasChangedUntil == isnotempty(ChangedUntil) and HasChangedUntil == isnotnull(Event.until)
+        and isnotnull(Moment) and Start <= Moment and Moment <= End
+        and ChangedAt == extract_json("$.change.at",Details,typeof(string))
+        and (not(HasChangedAfter) or ChangedAfter == extract_json("$.change.after",Details,typeof(string)))
+        and (not(HasChangedUntil) or ChangedUntil == extract_json("$.change.until",Details,typeof(string)))
+    | extend Occurrence=tostring(bag_pack("source",OriginalSource,"minor",Event.minor,
+        "action",iff(HasAction,pack_array(Action)[0],dynamic(null)),
+        "after",iff(HasChangedAfter,pack_array(ChangedAfter)[0],dynamic(null)),
+        "until",iff(HasChangedUntil,pack_array(ChangedUntil)[0],dynamic(null))))
+    | project Kind="change", RangeId, BatchId, RowOrdinal, AnalysisId, ResourceKind, Engine, DatabaseSelector,
+        SchemaDigest, ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence, ReferencesComplete, CollectedUntil, JudgedReadUntil, RecordedAt,
+        Id=ChangeId, Title=case(ChangeKind == "mark","Timeline mark", ChangeKind == "native-event","Native event",Title),
+        Summary="", Category=ChangeKind, Severity="", At=ChangedAt, Inactive=false, Score=real(0), Action="", Verification="[]",
+        Occurrence, InWindow=Start < WindowEnd and (End > WindowStart or Start >= WindowStart), ValidDetails;
+let Rows = materialize(union Findings, Changes
+    | extend Binding=iff(ValidDetails,tostring(pack_array(Engine,DatabaseSelector,AnalysisId,JudgedReadUntil,RecordedAt)),"")
+    | project-away Engine, DatabaseSelector, AnalysisId, JudgedReadUntil, RecordedAt);
+let Checked = Heads
+    | join kind=inner (CheckDeliveries(Heads, Rows)) on RangeId, Kind
+    | project RangeId, Kind, JudgedReadUntil, RecordedAt, Limited, Observed, Complete=Valid and Complete;
+// Keep every evaluation (including complete empty deliveries) for coverage.
+// Only the newest version of each answer may appear in the visible list.
+Checked
+| join kind=leftouter Rows on RangeId, Kind
+// Every physical row counts towards its delivery before time selection.
+| extend Answer=Complete and isnotempty(BatchId), Relevant=Observed or InWindow
+// Collapse identical answers before checking for competing versions
+// at the same clock. A later inactive answer still wins.
+| summarize LimitedCopies=countif(Limited and Relevant), Related=countif(Relevant)
+    by Kind, Complete, Answer, Id, Title, Summary, Category, Severity, At,
+    Inactive, Score, Action, Verification, Occurrence, InWindow, JudgedReadUntil, RecordedAt
+| summarize Versions=count(), Gaps=sum(LimitedCopies), Covered=sum(Related),
+    take_any(Title, Summary, Category, Severity, At, Inactive, Score, Action, Verification, Occurrence, InWindow)
+    by Kind, Complete, Answer, Id, JudgedReadUntil, RecordedAt
+| order by Kind asc, Answer asc, Id asc, JudgedReadUntil desc, RecordedAt desc
+| extend Latest=Answer and row_number(1, Kind != prev(Kind) or Answer != prev(Answer) or Id != prev(Id)) == 1,
+    ComparisonGap=Kind == "change" and Category == "not-compared"
+| extend Visible=Latest and Versions == 1 and InWindow and not(Inactive) and not(ComparisonGap),
+    Incomplete=not(Complete) or Gaps > 0 or (Latest and Covered > 0 and (Versions != 1 or ComparisonGap))
+// Compute the totals and the bounded page together. Separate branches
+// would expand the entire receipt check again during query planning.

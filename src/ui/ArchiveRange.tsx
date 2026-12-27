@@ -1,15 +1,31 @@
 import { useEffect, useRef, useState } from "react";
+import { PRESETS, type InvestigationClock, type Preset } from "./investigationClock";
 import { ChevronDown, Clock3 } from "lucide-react";
-import { shortTime, stamp } from "./shared";
+import { getClockZone } from "./clock";
 import { navigate, rangeUrl, type ArchiveRange } from "./navigation";
-import { w } from "./i18n";
+import { getLocaleSpec, w } from "./i18n";
 
 function inputTime(iso: string) {
   return new Date(iso).toISOString().replace(/Z$/, "");
 }
 
+export function clockRange(range: Pick<ArchiveRange, "from" | "until">) {
+  const local = getClockZone() === "local";
+  return new Intl.DateTimeFormat(getLocaleSpec().htmlLang, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone: local ? undefined : "UTC",
+    timeZoneName: "short",
+  }).formatRange(new Date(range.from), new Date(range.until));
+}
+
 function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "";
+  if (ms < 60_000) return Math.max(1, Math.round(ms / 1000)) + "s";
   const mins = Math.round(ms / 60_000);
   if (mins < 60) return `${mins}m`;
   const h = Math.floor(mins / 60);
@@ -17,25 +33,23 @@ function formatDuration(ms: number): string {
   return rem ? `${h}h ${rem}m` : `${h}h`;
 }
 
-export function RangeSelection({ range }: { range: ArchiveRange }) {
+export function RangeSelection({ range, clock }: { range: ArchiveRange; clock: InvestigationClock }) {
   const [from, setFrom] = useState(() => inputTime(range.from));
   const [until, setUntil] = useState(() => inputTime(range.until));
   const [cutoff, setCutoff] = useState(() => inputTime(range.recorded_before));
   const [error, setError] = useState("");
   const detailsRef = useRef<HTMLDetailsElement>(null);
 
-  useEffect(() => {
+  function resetEditor() {
+    setError("");
     setFrom(inputTime(range.from));
     setUntil(inputTime(range.until));
     setCutoff(inputTime(range.recorded_before));
-  }, [range.from, range.until, range.recorded_before]);
+  }
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
-      if (
-        detailsRef.current?.open &&
-        !detailsRef.current.contains(e.target as Node)
-      ) {
+      if (detailsRef.current?.open && !detailsRef.current.contains(e.target as Node)) {
         detailsRef.current.open = false;
       }
     };
@@ -55,37 +69,32 @@ export function RangeSelection({ range }: { range: ArchiveRange }) {
   const spanMs = Date.parse(range.until) - Date.parse(range.from);
   const durationLabel = formatDuration(spanMs);
 
-  const applyPreset = (minutes: number | "zoom-out") => {
-    const endMs = Date.parse(range.until);
-    const startMs =
-      minutes === "zoom-out"
-        ? Date.parse(range.from) - Math.max(spanMs, 15 * 60_000) / 2
-        : endMs - minutes * 60_000;
-    const nextUntil =
-      minutes === "zoom-out"
-        ? endMs + Math.max(spanMs, 15 * 60_000) / 2
-        : endMs;
-    const bounds: ArchiveRange = {
-      from: new Date(startMs).toISOString(),
-      until: new Date(Math.min(nextUntil, Date.parse(range.recorded_before))).toISOString(),
+  function zoomOut() {
+    const end = Date.parse(range.recorded_before);
+    const extension = Math.max(spanMs, 15 * 60_000) / 2;
+    const bounds = {
+      from: new Date(Date.parse(range.from) - extension).toISOString(),
+      until: new Date(Math.min(Date.parse(range.until) + extension, end)).toISOString(),
       recorded_before: range.recorded_before,
     };
     if (bounds.from < bounds.until) {
       if (detailsRef.current) detailsRef.current.open = false;
       navigate(rangeUrl(bounds), { preserveScroll: true });
     }
-  };
+  }
 
   return (
     <details className="range-control" ref={detailsRef}>
-      <summary>
+      <summary
+        onClick={() => {
+          if (!detailsRef.current?.open) resetEditor();
+        }}
+      >
         <Clock3 size={14} className="range-icon" />
         <span className="range-summary-text">
-          {shortTime(range.from)} – {stamp(range.until)}
+          {clock.preset ? w.lastWindow.replace("{duration}", clock.preset) : clockRange(range)}
         </span>
-        {durationLabel && (
-          <span className="range-duration-pill">{durationLabel}</span>
-        )}
+        {!clock.preset && durationLabel && <span className="range-duration-pill">{durationLabel}</span>}
         <ChevronDown size={13} className="select-chevron" />
       </summary>
       <form
@@ -107,29 +116,24 @@ export function RangeSelection({ range }: { range: ArchiveRange }) {
         }}
       >
         <div className="range-presets">
-          <span className="range-presets-label">Quick window</span>
+          <span className="range-presets-label">{w.quickWindow}</span>
           <div className="range-preset-chips">
-            {[
-              [15, "15m"],
-              [60, "1h"],
-              [360, "6h"],
-              [1440, "24h"],
-            ].map(([mins, txt]) => (
+            {(Object.keys(PRESETS) as Preset[]).map((preset) => (
               <button
                 type="button"
-                key={String(txt)}
+                key={preset}
                 className="chip"
-                onClick={() => applyPreset(mins as number)}
+                aria-pressed={clock.preset === preset}
+                onClick={() => {
+                  if (detailsRef.current) detailsRef.current.open = false;
+                  clock.select(preset);
+                }}
               >
-                {txt}
+                {w.lastWindow.replace("{duration}", preset)}
               </button>
             ))}
-            <button
-              type="button"
-              className="chip"
-              onClick={() => applyPreset("zoom-out")}
-            >
-              Zoom out
+            <button type="button" className="chip" onClick={zoomOut}>
+              {w.zoomOut}
             </button>
           </div>
         </div>

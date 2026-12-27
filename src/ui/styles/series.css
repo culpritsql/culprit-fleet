@@ -1,0 +1,85 @@
+/* Metric legends and series */
+.mission-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.legend-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--subtle);
+}
+
+.legend-dot b {
+  color: var(--ink);
+}
+
+.legend-dot::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.dot-cpu::before {
+  background: var(--series-cpu);
+}
+.dot-mem::before {
+  background: var(--series-mem);
+}
+.dot-io::before {
+  background: var(--series-io);
+}
+
+.lane-mid-line {
+  stroke: var(--line);
+  stroke-width: 1;
+  stroke-dasharray: 2 4;
+}
+
+.series-cpu,
+.series-cpu .area-stroke {
+  stroke: var(--series-cpu);
+  stroke-width: 2;
+}
+.series-cpu .area-fill {
+  fill: color-mix(in srgb, var(--series-cpu) 18%, transparent);
+}
+
+.series-mem,
+.series-mem .area-stroke {
+  stroke: var(--series-mem);
+  stroke-width: 2;
+}
+.series-mem .area-fill {
+  fill: color-mix(in srgb, var(--series-mem) 18%, transparent);
+}
+
+.series-io,
+.series-io .area-stroke {
+  stroke: var(--series-io);
+  stroke-width: 1.8;
+}
+.series-io .area-fill {
+  fill: color-mix(in srgb, var(--series-io) 18%, transparent);
+}
+
+.series-log .area-stroke {
+  stroke: var(--series-log);
+  stroke-width: 2;
+}
+.series-log .area-fill {
+  fill: color-mix(in srgb, var(--series-log) 18%, transparent);
+}
+
+.series-workers .area-stroke {
+  stroke: var(--series-workers);
+  stroke-width: 2;
+}
+.series-workers .area-fill {
+  fill: color-mix(in srgb, var(--series-workers) 18%, transparent);
+}

@@ -74,7 +74,7 @@ const server = Bun.serve({
       if (url.pathname === "/api/archive/connections")
         return json(
           archives.map(({ name, revision }) => ({
-            reference: { name, revision },
+            reference: { name, revision }, projected: false,
           })),
         );
       if (url.pathname === "/auth/logout") return Response.redirect(url.origin);
@@ -136,8 +136,12 @@ const server = Bun.serve({
             },
           });
         }
-        const us = archives[0]!;
-        const rep = fleet(us, {
+        const selected = archives.find((item) => item.name === body.params?.arguments?.archive);
+        if (!selected) {
+          const error = { code: -32602, message: "Unknown sample archive" };
+          return json({ jsonrpc: "2.0", id, error });
+        }
+        const rep = fleet(selected, {
           as_of: "2026-10-11T12:14:00.000Z",
           window: null,
           max_age_seconds: 3600,
@@ -159,7 +163,7 @@ const server = Bun.serve({
               {
                 type: "text",
                 text: JSON.stringify(
-                  { archive: us.name, summary: rep.summary, rows: rep.rows.length },
+                  { archive: selected.name, summary: rep.summary, rows: rep.rows.length },
                   null,
                   2,
                 ),

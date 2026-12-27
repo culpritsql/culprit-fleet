@@ -1,0 +1,304 @@
+/* Observation times */
+.timeline-caption-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.timeline-span-pill {
+  font-size: 11px;
+  font-weight: 620;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.time-row {
+  grid-template-columns: 8.5rem minmax(40px, 1fr) auto;
+}
+
+.time-row-label {
+  color: var(--subtle);
+  font-weight: 540;
+}
+
+.time-row-stamps {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rel-age-chip {
+  font-size: 11px;
+  font-weight: 620;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* IncidentCase Share Actions, Query Cards & Attribution Rail */
+.case-title {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.case-rel-pill {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.case-share-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.case-action-chip {
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 580;
+  color: var(--ink);
+}
+
+.permalink-chip {
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  transition:
+    background 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.permalink-chip:hover {
+  background: var(--muted);
+  border-color: var(--line);
+}
+
+.query-culprit {
+  border-left: 3px solid var(--danger);
+}
+
+.query-affected {
+  border-left: 3px solid var(--warn);
+}
+
+.query-card-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--line);
+}
+
+.query-role-tag {
+  font-size: 10.5px;
+  font-weight: 680;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--subtle);
+}
+
+.query-role-tag.role-culprit {
+  color: var(--danger);
+}
+
+.query-role-tag.role-affected {
+  color: var(--warn);
+}
+
+.query-inspect-btn {
+  padding: 3px 9px;
+  font-size: 11.5px;
+  font-weight: 620;
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+  background: var(--panel);
+}
+
+.query-inspect-btn:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* Impact and changes */
+.case-intel-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.intel-rail-block {
+  display: grid;
+  gap: 9px;
+}
+
+.intel-rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.intel-rail-head h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 660;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--subtle);
+}
+
+.intel-rail-head h3 svg {
+  color: var(--accent);
+}
+
+.rail-jump-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.rail-jump-link:hover {
+  text-decoration: underline;
+}
+
+.attribution-stack {
+  display: grid;
+  gap: 9px;
+}
+
+.attr-card {
+  padding: 11px 13px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--muted) 52%, var(--panel));
+  display: grid;
+  gap: 5px;
+}
+
+.attr-culprit {
+  border-left: 3px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 5%, var(--panel));
+}
+
+.attr-card-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 720;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--danger);
+}
+
+.attr-card:not(.attr-culprit) .attr-card-eyebrow {
+  color: var(--subtle);
+}
+
+.attr-service-name {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 14px;
+  font-weight: 680;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.attr-meta-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--subtle);
+}
+
+.attr-meta-tags code {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--ink);
+}
+
+.attr-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--subtle);
+  line-height: 1.45;
+}
+
+.attr-victims-box {
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--muted);
+  display: grid;
+  gap: 7px;
+}
+
+.attr-sub-label {
+  font-size: 10.5px;
+  font-weight: 660;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--subtle);
+}
+
+.attr-victim-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.attr-victim-row strong {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+.attr-victim-row small {
+  display: block;
+  margin-top: 1px;
+  font-size: 10.5px;
+}
+
+.attr-victim-stat {
+  font-size: 11.5px;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  color: var(--warn);
+  white-space: nowrap;
+}
+
+.rail-empty-note {
+  margin: 0;
+  font-size: 12px;
+}

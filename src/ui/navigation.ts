@@ -1,20 +1,9 @@
 import { useSyncExternalStore, type MouseEvent } from "react";
-import type { PublishedResourceSelector, WarehouseConnectionRef } from "./api";
+import { changesTransport, type PublishedResourceSelector, type WarehouseConnectionRef } from "./api";
 
-export type Section =
-  | "incident"
-  | "resources"
-  | "workload"
-  | "schema"
-  | "timeline";
+export type Section = "incident" | "resources" | "workload" | "schema" | "timeline";
 
-const sections: Section[] = [
-  "incident",
-  "resources",
-  "workload",
-  "schema",
-  "timeline",
-];
+const sections: Section[] = ["incident", "workload", "resources", "schema", "timeline"];
 
 function validSection(raw: string | null | undefined): Section {
   if (raw === "operations" || raw === "changes") return "schema";
@@ -51,10 +40,7 @@ function stripBase(pathname: string): string {
 }
 
 function withStickyParams(params: URLSearchParams): URLSearchParams {
-  if (
-    typeof location !== "undefined" &&
-    new URLSearchParams(location.search).get("demo") === "1"
-  ) {
+  if (typeof location !== "undefined" && new URLSearchParams(location.search).get("demo") === "1") {
     params.set("demo", "1");
   }
   return params;
@@ -120,6 +106,10 @@ export function regionsUrl(): string {
   return joinBase("regions") + formatQuery(q);
 }
 
+export function homeUrl(): string {
+  return appBasePath() + formatQuery(withStickyParams(new URLSearchParams()));
+}
+
 export function archiveUrl(name: string): string {
   const q = withStickyParams(new URLSearchParams());
   return joinBase(`archives/${encodeURIComponent(name)}`) + formatQuery(q);
@@ -140,9 +130,7 @@ export function investigationUrl(
     }),
   );
   return (
-    joinBase(
-      `archives/${encodeURIComponent(connection.name)}/investigate/${section}`,
-    ) + formatQuery(q)
+    joinBase(`archives/${encodeURIComponent(connection.name)}/investigate/${section}`) + formatQuery(q)
   );
 }
 
@@ -166,9 +154,8 @@ export function sectionUrl(section: Section): string {
   if (archive) {
     nextParams.delete("archive");
     return (
-      joinBase(
-        `archives/${encodeURIComponent(archive)}/investigate/${section}`,
-      ) + formatQuery(withStickyParams(nextParams))
+      joinBase(`archives/${encodeURIComponent(archive)}/investigate/${section}`) +
+      formatQuery(withStickyParams(nextParams))
     );
   }
   nextParams.set("view", section);
@@ -180,36 +167,42 @@ export type ArchiveRange = Pick<
   "from" | "until" | "recorded_before"
 >;
 
-const WORKLOAD_LOOKBACK_MS = 2 * 60 * 60 * 1_000;
+const HOUR_MS = 60 * 60 * 1_000;
+const WORKLOAD_LOOKBACK_MS = 2 * HOUR_MS;
 
-/** Include closed history during the next collection cycle. Publication time stays independent. */
-export function defaultWorkloadRange({ until, recorded_before }: ArchiveRange): ArchiveRange {
+// A live anchor can extend past its read cutoff. A lookback always ends
+// at the last visible instant. Explicit ranges pass through unchanged.
+function lookback({ until, recorded_before }: ArchiveRange, duration: number): ArchiveRange {
+  const end = Math.min(Date.parse(until), Date.parse(recorded_before));
   return {
-    from: new Date(Date.parse(until) - WORKLOAD_LOOKBACK_MS).toISOString(),
-    until,
+    from: new Date(end - duration).toISOString(),
+    until: new Date(end).toISOString(),
     recorded_before,
   };
 }
 
-export function getRange(
-  params: URLSearchParams,
-): ArchiveRange | null | "invalid" {
+export function defaultResourceRange(range: ArchiveRange) {
+  return lookback(range, HOUR_MS);
+}
+
+export function defaultWorkloadRange(range: ArchiveRange) {
+  return lookback(range, WORKLOAD_LOOKBACK_MS);
+}
+
+export function getRange(params: URLSearchParams): ArchiveRange | null | "invalid" {
   if (!["from", "until", "asof"].some((key) => params.has(key))) return null;
   const from = params.get("from") ?? "",
     until = params.get("until") ?? "",
     recorded_before = params.get("asof") ?? "";
   const utc = (s: string) =>
-    /^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(s) &&
-    Number.isFinite(Date.parse(s));
-  if (
-    ![from, until, recorded_before].every(utc) ||
-    Date.parse(from) >= Date.parse(until)
-  )
+    /^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(s) && Number.isFinite(Date.parse(s));
+  if (![from, until, recorded_before].every(utc) || Date.parse(from) >= Date.parse(until))
     return "invalid";
   return { from, until, recorded_before };
 }
 
 export function putRange(params: URLSearchParams, range: ArchiveRange) {
+  params.delete("last");
   params.set("from", range.from);
   params.set("until", range.until);
   params.set("asof", range.recorded_before);
@@ -226,9 +219,8 @@ export function rangeUrl(bounds: ArchiveRange): string {
   if (parsed.kind === "investigate" && parsed.archive) {
     nextParams.delete("archive");
     return (
-      joinBase(
-        `archives/${encodeURIComponent(parsed.archive)}/investigate/${parsed.section}`,
-      ) + formatQuery(withStickyParams(nextParams))
+      joinBase(`archives/${encodeURIComponent(parsed.archive)}/investigate/${parsed.section}`) +
+      formatQuery(withStickyParams(nextParams))
     );
   }
   return location.pathname + formatQuery(withStickyParams(nextParams));
@@ -241,7 +233,11 @@ function emitNav() {
 }
 
 if (typeof window !== "undefined") {
-  window.addEventListener("popstate", emitNav);
+  window.addEventListener("popstate", () => {
+    // Older history entries may have changed demo mode within one document.
+    if (changesTransport(location.search)) location.reload();
+    else emitNav();
+  });
 }
 
 function subscribeNav(listener: () => void) {
@@ -252,9 +248,7 @@ function subscribeNav(listener: () => void) {
 }
 
 function currentHref() {
-  return typeof location === "undefined"
-    ? "/"
-    : location.pathname + location.search;
+  return typeof location === "undefined" ? "/" : location.pathname + location.search;
 }
 
 export function useLocationHref(): string {
@@ -273,14 +267,17 @@ export function navigate(
   options?: boolean | { replace?: boolean; preserveScroll?: boolean },
 ) {
   if (typeof window === "undefined") return;
-  const replace =
-    typeof options === "boolean" ? options : (options?.replace ?? false);
-  const preserveScroll =
-    typeof options === "object" ? (options?.preserveScroll ?? false) : false;
+  const replace = typeof options === "boolean" ? options : (options?.replace ?? false);
+  const preserveScroll = typeof options === "object" ? (options?.preserveScroll ?? false) : false;
 
   const next = new URL(href, location.href);
   if (next.origin !== location.origin || next.pathname.startsWith("/auth/")) {
     location.assign(href);
+    return;
+  }
+  if (changesTransport(next.search)) {
+    if (replace) location.replace(next.href);
+    else location.assign(next.href);
     return;
   }
   const prevEntity = routeEntityKey(location);

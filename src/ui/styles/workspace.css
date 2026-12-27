@@ -1,0 +1,229 @@
+/* Saved Views, Range Control, Timeline & Sign-in */
+.saved {
+  margin-left: auto;
+  position: relative;
+}
+
+.saved summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.saved-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 10px);
+  z-index: 30;
+  width: min(350px, 88vw);
+  padding: 14px;
+  background: var(--panel-elevated);
+  box-shadow: var(--shadow-lg);
+  color: var(--ink);
+}
+
+.saved-menu form {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+}
+
+.saved-menu label,
+.saved-menu small {
+  display: block;
+}
+
+.saved-menu input {
+  display: block;
+  margin-top: 4px;
+  width: 100%;
+}
+
+.saved-menu ul {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+}
+
+.saved-menu li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.event-list {
+  list-style: none;
+  padding: 0;
+}
+
+.event-list li {
+  display: grid;
+  grid-template-columns: minmax(10rem, 1fr) 3fr;
+  gap: 16px;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+
+.event-list time,
+.diagnosis small {
+  font-size: 12px;
+  color: var(--subtle);
+}
+
+.event-list li > div {
+  border-left: 2px solid var(--accent);
+  padding-left: 18px;
+}
+
+.diagnosis {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.diagnosis h3 {
+  margin: 6px 0;
+}
+
+.diagnosis summary {
+  cursor: pointer;
+  font-size: 13px;
+  margin: 8px 0;
+}
+
+.range-control {
+  position: relative;
+}
+
+.range-control summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 12px;
+  cursor: pointer;
+  color: var(--subtle);
+}
+
+.range-edit {
+  position: absolute;
+  z-index: 30;
+  right: 0;
+  top: calc(100% + 7px);
+  background: var(--panel-elevated);
+  border: 1px solid var(--line);
+  padding: 16px;
+  box-shadow: var(--shadow-lg);
+  border-radius: 10px;
+  min-width: min(300px, 88vw);
+}
+
+.range-edit label {
+  display: block;
+  margin: 0 0 12px;
+  font-size: 12px;
+  color: var(--subtle);
+}
+
+.range-edit input {
+  width: 100%;
+  display: block;
+  margin-top: 5px;
+}
+
+.notice {
+  margin: 14px 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 18px;
+  color: var(--subtle);
+}
+
+.compact-notice {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  font-size: 12px;
+  background: var(--warning-bg);
+  border-radius: 7px;
+}
+
+.notes {
+  background: var(--warning-bg);
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
+  border-radius: 10px;
+  flex-wrap: wrap;
+  color: var(--ink);
+}
+
+.collector-targets-panel {
+  margin-bottom: 18px;
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--line));
+}
+
+.resource-list > div {
+  padding: 15px 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.resource-list a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-decoration: none;
+  font-weight: 560;
+}
+
+.signin {
+  max-width: 420px;
+  padding: 32px;
+  margin: 10vh auto;
+}
+
+.signin-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.signin h1 {
+  margin: 14px 0 8px;
+}
+
+.signin p {
+  color: var(--subtle);
+  margin-bottom: 18px;
+}
+
+.signin-link {
+  padding: 11px 15px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-radius: 8px;
+  text-decoration: none;
+  font-weight: 600;
+  margin: 10px 0;
+}
+
+.timestamp,
+.table-foot {
+  font-size: 12px;
+}
+
+.table-foot > div {
+  display: flex;
+  gap: 7px;
+}

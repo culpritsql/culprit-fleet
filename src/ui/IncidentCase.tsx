@@ -1,5 +1,5 @@
 import type { DerivedIncident, QueryStat } from "./archiveTypes";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpRight,
   Bot,
@@ -9,7 +9,6 @@ import {
   ClipboardList,
   Clock3,
   Fingerprint,
-  GitCommitHorizontal,
   Link2,
   ShieldCheck,
   Users,
@@ -22,11 +21,37 @@ import { Evidence } from "./Evidence";
 import { IncidentParticipants } from "./IncidentParticipants";
 import { attribution, attributionSummary, caseEvidence, participantName } from "./caseFacts";
 import { evidenceKey, evidenceLabel } from "./evidenceIdentity";
-import { sectionUrl, spaClick } from "./navigation";
+import { putRange, sectionUrl, spaClick, type ArchiveRange } from "./navigation";
 import { ObservationTimes } from "./ObservationTimes";
 import { QueryInspectorDrawer } from "./QueryInspectorDrawer";
 import { formatDurationMs, relativeAge, stamp } from "./shared";
 import { w } from "./i18n";
+
+type CopyAction = "brief" | "prompt" | "link";
+
+function useCopyFeedback() {
+  const [result, setResult] = useState<CopyAction | "failed" | null>(null);
+  const latest = useRef(0);
+
+  useEffect(() => {
+    if (!result || result === "failed") return;
+    const timeout = window.setTimeout(() => setResult(null), 1800);
+    return () => window.clearTimeout(timeout);
+  }, [result]);
+
+  async function copy(action: CopyAction, text: string) {
+    const attempt = ++latest.current;
+    setResult(null);
+    try {
+      await navigator.clipboard.writeText(text);
+      if (attempt === latest.current) setResult(action);
+    } catch {
+      if (attempt === latest.current) setResult("failed");
+    }
+  }
+
+  return { copy, result };
+}
 
 export function IncidentCase({
   incident,
@@ -36,20 +61,18 @@ export function IncidentCase({
   dbName,
   engine,
   environment,
-  referenceIso,
+  range,
 }: Archive & {
   incident: DerivedIncident;
   windowReport?: WarehouseWindowReport | null;
   dbName?: string;
   engine?: Engine | null;
   environment?: string | null;
-  referenceIso?: string;
+  range: ArchiveRange;
 }) {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [copiedBrief, setCopiedBrief] = useState(false);
-  const [copiedPrompt, setCopiedPrompt] = useState(false);
-  const [copiedLink, setCopiedLink] = useState(false);
-  const [inspected, setInspected] = useState<QueryStat | null>(null);
+  const { copy, result } = useCopyFeedback();
+  const [inspected, setInspected] = useState<{ analysisId: string; queryId: string } | null>(null);
   const originals = useMemo(() => {
     const refs = [incident.revision_reference, ...caseEvidence(incident.case)];
     return new Map(refs.map((ref) => [evidenceKey(ref), ref]));
@@ -58,61 +81,30 @@ export function IncidentCase({
   const { participants } = incident.case;
   const entry = incident.entry;
   const permalink = new URL(location.href);
+  putRange(permalink.searchParams, range);
   permalink.searchParams.set("incident", entry.revision_id);
 
   const lifecycleTone =
-    entry.lifecycle === "active"
-      ? "danger"
-      : entry.lifecycle === "resolved"
-        ? "observed"
-        : "partial";
+    entry.lifecycle === "active" ? "danger" : entry.lifecycle === "resolved" ? "observed" : "partial";
 
   const spanMs = Date.parse(entry.last_seen_at) - Date.parse(entry.first_seen_at);
-  const spanLabel =
-    Number.isFinite(spanMs) && spanMs >= 0
-      ? `${formatDurationMs(spanMs)} span`
-      : null;
+  const spanLabel = Number.isFinite(spanMs) && spanMs >= 0 ? `${formatDurationMs(spanMs)} span` : null;
 
-  const refClock = referenceIso ?? entry.recorded_at;
+  const refClock = range.recorded_before;
   const lastSeenRel = relativeAge(entry.last_seen_at, refClock);
   const firstSeenRel = relativeAge(entry.first_seen_at, refClock);
 
-  const correlatedChanges = useMemo(() => {
-    const out: Array<{
-      id: string;
-      kind: string;
-      title: string;
-      at: string;
-      object: string | null;
-      failed: boolean;
-    }> = [];
-    for (const pub of windowReport?.published ?? []) {
-      for (const ch of pub.changes) {
-        const ev = ch.change.change;
-        out.push({
-          id: ev.id + ev.at,
-          kind: ev.kind,
-          title: ev.title.text,
-          at: ev.at,
-          object: ev.object,
-          failed: ev.job_execution?.status === "failed",
-        });
-      }
-    }
-    return out
-      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
-      .slice(0, 4);
-  }, [windowReport]);
-
   // Check identity across all populations, but always show the selected population's own totals and plans.
-  const sections = windowReport?.workload.kind === "evaluated"
-    ? windowReport.workload.analysis.sections
-    : [];
+  const sections =
+    windowReport?.workload.kind === "evaluated" ? windowReport.workload.analysis.sections : [];
   const workloadQueries = sections.flatMap((section) => section.analysis.workload?.queries ?? []);
-  const selectedSection = inspected
-    ? sections.find((section) => section.analysis.workload?.queries.includes(inspected))
-    : undefined;
+  function inspect(query: QueryStat) {
+    const owner = sections.find((section) => section.analysis.workload?.queries.includes(query));
+    if (owner) setInspected({ analysisId: owner.analysis_id, queryId: query.id });
+  }
+  const selectedSection = sections.find((section) => section.analysis_id === inspected?.analysisId);
   const drawerQueries = selectedSection?.analysis.workload?.queries ?? [];
+  const selectedIndex = drawerQueries.findIndex((query) => query.id === inspected?.queryId);
 
   const targetLabel = [
     dbName ?? incident.display.database_name ?? incident.display.connection_alias ?? "Database",
@@ -163,8 +155,8 @@ export function IncidentCase({
             <span className="case-meta-pill case-rel-pill">
               <Clock3 size={11} />
               {entry.lifecycle === "active"
-                ? `Started ${firstSeenRel}`
-                : `Last seen ${lastSeenRel}`}
+                ? w.beganAt.replace("{time}", firstSeenRel || stamp(entry.first_seen_at))
+                : w.seenAt.replace("{time}", lastSeenRel)}
             </span>
           )}
         </div>
@@ -174,44 +166,39 @@ export function IncidentCase({
             type="button"
             className="chip case-action-chip"
             aria-label="Copy incident brief"
-            onClick={() => {
-              navigator.clipboard?.writeText(buildSlackBrief());
-              setCopiedBrief(true);
-              setTimeout(() => setCopiedBrief(false), 1800);
-            }}
+            onClick={() => copy("brief", buildSlackBrief())}
           >
-            {copiedBrief ? <Check size={12} /> : <ClipboardList size={12} />}
-            <span>{copiedBrief ? "Copied brief" : "Copy brief"}</span>
+            {result === "brief" ? <Check size={12} /> : <ClipboardList size={12} />}
+            <span>{result === "brief" ? "Copied brief" : "Copy brief"}</span>
           </button>
           <button
             type="button"
             className="chip case-action-chip"
             aria-label="Copy coding agent prompt"
-            onClick={() => {
-              navigator.clipboard?.writeText(buildAgentPrompt());
-              setCopiedPrompt(true);
-              setTimeout(() => setCopiedPrompt(false), 1800);
-            }}
+            onClick={() => copy("prompt", buildAgentPrompt())}
           >
-            {copiedPrompt ? <Check size={12} /> : <Bot size={12} />}
-            <span>{copiedPrompt ? "Copied prompt" : "Copy agent prompt"}</span>
+            {result === "prompt" ? <Check size={12} /> : <Bot size={12} />}
+            <span>{result === "prompt" ? "Copied prompt" : "Copy agent prompt"}</span>
           </button>
           <a
             className="permalink-chip"
             href={permalink.pathname + permalink.search}
             onClick={(e) => {
               spaClick(e);
-              navigator.clipboard?.writeText(permalink.href);
-              setCopiedLink(true);
-              setTimeout(() => setCopiedLink(false), 1600);
+              void copy("link", permalink.href);
             }}
           >
-            {copiedLink ? <Check size={13} /> : <Link2 size={13} />}
+            {result === "link" ? <Check size={13} /> : <Link2 size={13} />}
             {w.permalink}
           </a>
         </div>
       </div>
 
+      {result === "failed" && (
+        <p role="alert" className="notice">
+          Copy failed. Check clipboard access and try again.
+        </p>
+      )}
       <h2>{entry.title}</h2>
       <p className="lead">{incident.victim_summary}</p>
       <ObservationTimes
@@ -226,7 +213,7 @@ export function IncidentCase({
           <IncidentParticipants
             answer={incident.case}
             workloadQueries={workloadQueries}
-            onInspectIndex={(idx) => setInspected(workloadQueries[idx])}
+            onInspectIndex={(idx) => inspect(workloadQueries[idx])}
           />
           <section className="case-section action-grid">
             <div className="action-box action-fix">
@@ -271,9 +258,15 @@ export function IncidentCase({
                   </div>
                   {actor.sightings.map((seen, i) => (
                     <p className="attr-note" key={i}>
-                      {[stamp(seen.observed_at), seen.state, seen.command, seen.wait?.wait_type,
+                      {[
+                        stamp(seen.observed_at),
+                        seen.state,
+                        seen.command,
+                        seen.wait?.wait_type,
                         seen.wait?.elapsed_ms != null && formatDurationMs(Number(seen.wait.elapsed_ms)),
-                      ].filter(Boolean).join(" · ")}
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </p>
                   ))}
                 </div>
@@ -282,43 +275,6 @@ export function IncidentCase({
                 <p className="muted rail-empty-note">No individual participants recorded.</p>
               )}
             </div>
-          </div>
-
-          <div className="intel-rail-block">
-            <div className="intel-rail-head">
-              <h3>
-                <GitCommitHorizontal size={15} />
-                Changes in window
-              </h3>
-              <a
-                className="rail-jump-link"
-                href={sectionUrl("schema")}
-                onClick={spaClick}
-              >
-                Advisors <ArrowUpRight size={12} />
-              </a>
-            </div>
-            {correlatedChanges.length > 0 ? (
-              <ul className="rail-changes-list">
-                {correlatedChanges.map((ch) => (
-                  <li key={ch.id} className="rail-change-item">
-                    <div className="rail-change-top">
-                      <span
-                        className={`category-pill ${ch.failed ? "sev-danger" : ""}`}
-                      >
-                        {ch.failed ? `${ch.kind} · failed` : ch.kind}
-                      </span>
-                      <small>{relativeAge(ch.at, refClock)}</small>
-                    </div>
-                    <span className="rail-change-title">{ch.title}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="muted rail-empty-note">
-                No DDL, configuration, or job changes recorded in this window.
-              </p>
-            )}
           </div>
         </aside>
       </div>
@@ -352,35 +308,28 @@ export function IncidentCase({
                 </span>
                 <ChevronRight
                   size={14}
-                  className={
-                    isSel ? "select-chevron rotated" : "select-chevron"
-                  }
+                  className={isSel ? "select-chevron rotated" : "select-chevron"}
                 />
               </button>
             );
           })}
         </div>
         {selected && (
-          <Evidence
-            key={selectedKey}
-            reference={selected}
-            connection={connection}
-            resource={resource}
-          />
+          <Evidence key={selectedKey} reference={selected} connection={connection} resource={resource} />
         )}
       </footer>
 
-      {selectedSection && inspected && (
+      {selectedSection && selectedIndex >= 0 && (
         <QueryInspectorDrawer
           archive={{ scope: { connection, resource }, references: selectedSection.plan_references }}
           queries={drawerQueries}
-          selectedIndex={drawerQueries.indexOf(inspected)}
+          selectedIndex={selectedIndex}
           totals={{
             totalTime: drawerQueries.reduce((sum, q) => sum + q.total_time_ms, 0),
             totalCpu: drawerQueries.reduce((sum, q) => sum + (q.cpu_time_ms ?? 0), 0),
             totalReads: drawerQueries.reduce((sum, q) => sum + (q.logical_reads ?? 0), 0),
           }}
-          onSelectIndex={(index) => setInspected(drawerQueries[index])}
+          onSelectIndex={(index) => inspect(drawerQueries[index])}
           onClose={() => setInspected(null)}
         />
       )}

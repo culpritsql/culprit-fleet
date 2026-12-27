@@ -122,11 +122,13 @@ for (const theme of ["light", "dark"] as const) {
           url.searchParams.get("asof") === target.searchParams.get("asof"),
       );
       await page.goBack();
-      await expect(
-        page.getByText("The demo contains one archived Top SQL report.", {
-          exact: false,
-        }),
-      ).toBeVisible();
+      await expect(page).toHaveURL(target.href);
+      const workloadHeader = page.locator(".workload-head");
+      await expect(workloadHeader.getByRole("heading", { name: "Top SQL" })).toBeVisible();
+      await expect(workloadHeader.locator("small").first()).toContainText(
+        "Totals for the full recorded intervals",
+      );
+      await expect(page.locator(".statement-toggle").first()).toBeVisible();
     },
   );
 }

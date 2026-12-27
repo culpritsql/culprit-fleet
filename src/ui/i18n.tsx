@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Check, ExternalLink, Languages, Scale } from "lucide-react";
-import logo from "../../vendor/culprit/docs/images/logo.svg";
+import { Check, Languages } from "lucide-react";
 import en from "./en.json";
 import zh from "./locales/zh.json";
 import ja from "./locales/ja.json";
@@ -11,16 +10,7 @@ import es from "./locales/es.json";
 import fr from "./locales/fr.json";
 import pt from "./locales/pt.json";
 
-export type LocaleCode =
-  | "en"
-  | "zh"
-  | "ja"
-  | "ko"
-  | "ru"
-  | "de"
-  | "es"
-  | "fr"
-  | "pt";
+export type LocaleCode = "en" | "zh" | "ja" | "ko" | "ru" | "de" | "es" | "fr" | "pt";
 
 export type Words = typeof en;
 
@@ -28,7 +18,6 @@ export interface LocaleSpec {
   code: LocaleCode;
   bcp47: string;
   htmlLang: string;
-  sitePrefix: string;
   nativeName: string;
   englishName: string;
 }
@@ -38,7 +27,6 @@ export const LOCALES: readonly LocaleSpec[] = [
     code: "en",
     bcp47: "en",
     htmlLang: "en",
-    sitePrefix: "",
     nativeName: "English",
     englishName: "English",
   },
@@ -46,7 +34,6 @@ export const LOCALES: readonly LocaleSpec[] = [
     code: "zh",
     bcp47: "zh-Hans",
     htmlLang: "zh-Hans",
-    sitePrefix: "zh/",
     nativeName: "简体中文",
     englishName: "Chinese (Simplified)",
   },
@@ -54,7 +41,6 @@ export const LOCALES: readonly LocaleSpec[] = [
     code: "ja",
     bcp47: "ja",
     htmlLang: "ja",
-    sitePrefix: "ja/",
     nativeName: "日本語",
     englishName: "Japanese",
   },
@@ -62,7 +48,6 @@ export const LOCALES: readonly LocaleSpec[] = [
     code: "ko",
     bcp47: "ko",
     htmlLang: "ko",
-    sitePrefix: "ko/",
     nativeName: "한국어",
     englishName: "Korean",
   },
@@ -70,7 +55,6 @@ export const LOCALES: readonly LocaleSpec[] = [
     code: "ru",
     bcp47: "ru",
     htmlLang: "ru",
-    sitePrefix: "ru/",
     nativeName: "Русский",
     englishName: "Russian",
   },
@@ -78,7 +62,6 @@ export const LOCALES: readonly LocaleSpec[] = [
     code: "de",
     bcp47: "de",
     htmlLang: "de",
-    sitePrefix: "de/",
     nativeName: "Deutsch",
     englishName: "German",
   },
@@ -86,7 +69,6 @@ export const LOCALES: readonly LocaleSpec[] = [
     code: "es",
     bcp47: "es",
     htmlLang: "es",
-    sitePrefix: "es/",
     nativeName: "Español",
     englishName: "Spanish",
   },
@@ -94,7 +76,6 @@ export const LOCALES: readonly LocaleSpec[] = [
     code: "fr",
     bcp47: "fr",
     htmlLang: "fr",
-    sitePrefix: "fr/",
     nativeName: "Français",
     englishName: "French",
   },
@@ -102,7 +83,6 @@ export const LOCALES: readonly LocaleSpec[] = [
     code: "pt",
     bcp47: "pt-BR",
     htmlLang: "pt-BR",
-    sitePrefix: "pt/",
     nativeName: "Português",
     englishName: "Portuguese (Brazil)",
   },
@@ -150,9 +130,7 @@ export function matchLocaleTag(raw: string | null | undefined): LocaleCode | nul
 function detectInitialLocale(): LocaleCode {
   if (typeof window === "undefined") return "en";
   try {
-    const queryLang = matchLocaleTag(
-      new URLSearchParams(window.location.search).get("lang"),
-    );
+    const queryLang = matchLocaleTag(new URLSearchParams(window.location.search).get("lang"));
     if (queryLang) {
       try {
         localStorage.setItem(STORAGE_KEY, queryLang);
@@ -171,9 +149,7 @@ function detectInitialLocale(): LocaleCode {
     /* Ignore restricted storage context. */
   }
   if (typeof navigator !== "undefined") {
-    const prefs = navigator.languages?.length
-      ? navigator.languages
-      : [navigator.language];
+    const prefs = navigator.languages?.length ? navigator.languages : [navigator.language];
     for (const tag of prefs) {
       const matched = matchLocaleTag(tag);
       if (matched) return matched;
@@ -241,10 +217,7 @@ export const w: Words = new Proxy(en, {
       return Reflect.get(target, prop, receiver);
     }
     const active = CATALOGS[currentLocale] ?? target;
-    return (
-      (active as Record<string, unknown>)[prop] ??
-      (target as Record<string, unknown>)[prop]
-    );
+    return (active as Record<string, unknown>)[prop] ?? (target as Record<string, unknown>)[prop];
   },
 });
 
@@ -286,11 +259,7 @@ export function LanguagePicker() {
         <span className="top-pill-label">{activeSpec.nativeName}</span>
       </button>
       {open && (
-        <div
-          className="theme-popover lang-popover panel"
-          role="dialog"
-          aria-label={w.chooseLanguage}
-        >
+        <div className="theme-popover lang-popover panel" role="dialog" aria-label={w.chooseLanguage}>
           <div className="theme-popover-head">
             <Languages size={14} />
             <span>{w.chooseLanguage}</span>
@@ -328,113 +297,17 @@ export function LanguagePicker() {
 }
 
 export function FleetFooter() {
-  const locale = useLocale();
-  const spec = getLocaleSpec(locale);
-  const siteRoot = `https://culpritsql.com/${spec.sitePrefix}`;
-  const explainRoot = `https://explain.culpritsql.com/${spec.sitePrefix}`;
-
+  const language = useLocale();
+  const site = "https://culpritsql.com/" + (language === "en" ? "" : language + "/");
   return (
     <footer className="fleet-footer">
-      <div className="fleet-footer-inner">
-        <div className="fleet-footer-top">
-          <div className="fleet-footer-brand-col">
-            <div className="fleet-footer-brand-row">
-              <a
-                className="fleet-footer-brand"
-                href={siteRoot}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <img src={logo} alt="" />
-                <strong>Culprit SQL</strong>
-                <span className="fleet-footer-surface">{w.web}</span>
-              </a>
-              <a
-                className="fleet-footer-mit-pill"
-                href="https://github.com/culpritsql/culprit-fleet/blob/main/LICENSE"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <Scale size={12} />
-                <span>{w.footerOpenSource}</span>
-              </a>
-            </div>
-            <p className="fleet-footer-tagline">{w.footerTagline}</p>
-          </div>
-
-          <nav className="fleet-footer-links" aria-label="Culprit SQL">
-            <a href={siteRoot} target="_blank" rel="noopener noreferrer">
-              <span>{w.footerPlatform}</span>
-              <ExternalLink size={11} aria-hidden="true" />
-            </a>
-            <a
-              href={`${siteRoot}studio/`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <span>{w.footerStudio}</span>
-              <ExternalLink size={11} aria-hidden="true" />
-            </a>
-            <a href={explainRoot} target="_blank" rel="noopener noreferrer">
-              <span>{w.footerExplain}</span>
-              <ExternalLink size={11} aria-hidden="true" />
-            </a>
-            <a
-              href={`${siteRoot}fleet/`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <span>{w.footerDocs}</span>
-              <ExternalLink size={11} aria-hidden="true" />
-            </a>
-            <a
-              href={`${siteRoot}releases/`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <span>{w.footerReleases}</span>
-              <ExternalLink size={11} aria-hidden="true" />
-            </a>
-            <a
-              href="https://github.com/culpritsql/culprit-fleet"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <span>{w.footerGithub}</span>
-              <ExternalLink size={11} aria-hidden="true" />
-            </a>
-            <a
-              href="https://github.com/culpritsql/culprit-fleet/blob/main/LICENSE"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <span>{w.footerLicense}</span>
-              <ExternalLink size={11} aria-hidden="true" />
-            </a>
-          </nav>
-        </div>
-
-        <div className="fleet-footer-bottom">
-          <div
-            className="fleet-footer-langs"
-            role="group"
-            aria-label={w.chooseLanguage}
-          >
-            {LOCALES.map((loc) => (
-              <button
-                type="button"
-                key={loc.code}
-                className="fleet-footer-lang-btn"
-                aria-pressed={loc.code === locale}
-                onClick={() => setLocale(loc.code)}
-              >
-                {loc.nativeName}
-              </button>
-            ))}
-          </div>
-          <span className="fleet-footer-copy">© 2026 Culprit SQL · MIT</span>
-        </div>
-      </div>
+      <span>© 2026 Culprit SQL</span>
+      <a href="https://github.com/culpritsql" target="_blank" rel="noopener noreferrer">
+        GitHub
+      </a>
+      <a href={site} target="_blank" rel="noopener noreferrer">
+        {w.website}
+      </a>
     </footer>
   );
 }

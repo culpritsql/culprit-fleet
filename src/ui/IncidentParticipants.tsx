@@ -1,18 +1,11 @@
-import { lazy, Suspense } from "react";
+import { LazySql } from "./viewers";
+import { Suspense } from "react";
 import { ArrowUpRight, Network } from "lucide-react";
 import type { DerivedStatement } from "../../vendor/culprit/app/src/gen/DerivedStatement";
 import type { DerivedCase, Participant, ParticipantStatement, QueryStat } from "./archiveTypes";
 import { attribution, historyQueries, participantName, statementOf, statementVerdict, workloadIndex } from "./caseFacts";
 import { w } from "./i18n";
 import { formatDurationMs, stamp } from "./shared";
-
-const LazySql = lazy(async () => {
-  const [mod] = await Promise.all([
-    import("@culpritsql/plan-viewer"),
-    import("@culpritsql/plan-viewer/styles.css"),
-  ]);
-  return { default: mod.Sql };
-});
 
 type Inspector = {
   workloadQueries?: QueryStat[];

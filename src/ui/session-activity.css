@@ -1,0 +1,214 @@
+.session-activity {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.session-activity .panel-head {
+  flex-flow: row wrap;
+  justify-content: flex-start;
+  align-items: center;
+  padding-bottom: 8px;
+  gap: 8px 16px;
+}
+.session-activity .panel-head small {
+  margin: 0;
+}
+.activity-max {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--subtle);
+}
+.activity-max b {
+  margin-left: 5px;
+  font-size: 14px;
+  color: var(--ink);
+}
+.activity-summary {
+  padding: 4px 20px 10px;
+}
+.activity-summary table {
+  table-layout: fixed;
+}
+.activity-summary :is(th, td) {
+  border: none;
+  padding: 3px 4px;
+  background: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  text-align: right;
+}
+.activity-summary :is(th, td):first-child {
+  text-align: left;
+  padding-left: 0;
+  width: 18%;
+  min-width: 0;
+}
+.activity-summary :is(th, td):nth-last-child(-n + 2) {
+  width: 12%;
+}
+.activity-summary tbody th {
+  color: var(--ink);
+  font-weight: 500;
+}
+.activity-summary tbody td:last-child {
+  font-weight: 650;
+}
+.activity-summary thead th {
+  font-size: 11px;
+  font-weight: 500;
+}
+.activity-axis {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.activity-axis time,
+.resource-time time {
+  display: grid;
+  text-align: left;
+}
+.activity-axis time + time,
+.resource-time time + time {
+  text-align: right;
+  margin-left: auto;
+}
+.activity-plot {
+  display: block;
+  background:
+    linear-gradient(90deg, transparent 0, transparent calc(100% - 1px), var(--line) 100%) 0 0 / 25% 100%,
+    var(--muted);
+  border-radius: 4px;
+  overflow: visible;
+}
+.activity-plot line {
+  stroke-linecap: round;
+  stroke-width: 4;
+  stroke: var(--series-cpu);
+}
+.blocked_sessions .activity-plot line {
+  stroke: var(--danger);
+}
+.idle_in_transaction_sessions .activity-plot line {
+  stroke: var(--warn);
+}
+.session-activity .activity-plot .sample-zero {
+  stroke: var(--subtle);
+  opacity: 0.48;
+  stroke-width: 3;
+}
+.session-activity .activity-plot .sample-partial {
+  stroke: var(--warn);
+  stroke-dasharray: 1 5;
+}
+.activity-evidence {
+  display: grid;
+  padding: 0 20px 10px;
+}
+.activity-evidence a {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  align-items: center;
+  color: var(--subtle);
+  text-decoration: none;
+  padding: 11px 0;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+.activity-evidence a:hover strong {
+  text-decoration: underline;
+}
+.activity-evidence time {
+  font-weight: 550;
+  color: var(--ink);
+}
+.activity-evidence b {
+  color: var(--ink);
+}
+.activity-evidence strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+  margin-left: auto;
+}
+.activity-table {
+  border-top: 1px solid var(--line);
+}
+.activity-table summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 11px 20px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--subtle);
+  cursor: pointer;
+  list-style: none;
+}
+.activity-table summary::-webkit-details-marker {
+  display: none;
+}
+.activity-table summary:is(:hover, :focus-visible) {
+  color: var(--accent);
+}
+.activity-table[open] summary svg {
+  transform: rotate(90deg);
+}
+@media (max-width: 700px) {
+  .activity-summary,
+  .activity-evidence,
+  .activity-table summary {
+    padding-inline: 12px;
+  }
+  .activity-summary :is(th, td):first-child {
+    width: 29%;
+  }
+  .activity-summary :is(th, td):nth-last-child(2) {
+    width: 22%;
+  }
+  .activity-summary :is(th, td):last-child {
+    width: 13%;
+  }
+  .activity-axis {
+    font-size: 10px;
+    justify-content: space-between;
+    gap: 2px;
+  }
+  .activity-max {
+    margin-left: 0;
+  }
+  .activity-evidence time {
+    flex-basis: 100%;
+  }
+  .activity-evidence a {
+    gap: 6px 12px;
+  }
+  .activity-plot line {
+    stroke-width: 2;
+  }
+}
+
+.resource-plot {
+  display: grid;
+  grid-template-columns: minmax(26px, max-content) minmax(0, 1fr);
+  gap: 4px 8px;
+  color: var(--subtle);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.resource-axis,
+.resource-time {
+  display: flex;
+  justify-content: space-between;
+}
+.resource-axis {
+  flex-direction: column;
+}
+.resource-time {
+  grid-column: 2;
+}
+.resource-plot .area-fill {
+  stroke: none;
+}

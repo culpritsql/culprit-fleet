@@ -72,8 +72,16 @@ test("investigator follows an archive deep link through SSO and inspects origina
   page,
 }) => {
   await fixture(page);
+  // A pinned case must remain inspectable when other panels are unavailable.
+  await page.route("**/api/archive/window", (route) =>
+    route.fulfill({ status: 503, json: { message: "Details unavailable" } }),
+  );
+  const clocks: unknown[] = [];
   await page.route("**/api/archive/incident", (route) => {
-    expect(route.request().postDataJSON().resource).toEqual(resource);
+    const { resource: requested, connection, ...clock } = route.request().postDataJSON();
+    expect(requested).toEqual(resource);
+    expect(connection.name).toBe("production");
+    clocks.push(clock);
     return route.fulfill({
       contentType: "application/json",
       body: incidentFixture,
@@ -103,14 +111,15 @@ test("investigator follows an archive deep link through SSO and inspects origina
   await page.getByRole("link", { name: "Link to this incident" }).click();
   const link = page.url();
   await page.getByRole("button", { name: /operational-samples/ }).click();
-  await expect(
-    page.getByText("No original record was returned."),
-  ).toBeVisible();
+  await expect(page.getByText("No original record was returned.")).toBeVisible();
   await page.getByRole("button", { name: "Sign out" }).click();
   await page.goto(link);
   await page.getByRole("button", { name: "DBA", exact: true }).click();
   await expect(page).toHaveURL(link);
   await expect(page.getByText("Blocked checkout")).toBeVisible();
+  const { from, until, recorded_before } = JSON.parse(incidentFixture).report;
+  const exact = { window: { from, until }, as_of: recorded_before };
+  expect(clocks).toEqual([{ around }, exact, exact]);
 });
 test("a viewer can see fleet and is denied original and incident reads by the server", async ({
   page,
@@ -118,35 +127,21 @@ test("a viewer can see fleet and is denied original and incident reads by the se
   await fixture(page);
   await page.goto("/");
   await signIn(page, "Viewer");
-  await expect(
-    page.getByRole("heading", { name: "Fleet overview" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Fleet overview" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Orders" })).toHaveCount(0);
   for (const path of ["incident", "artifacts", "window"]) {
-    expect(
-      (await page.request.post("/api/archive/" + path, { data: {} })).status(),
-    ).toBe(403);
+    expect((await page.request.post("/api/archive/" + path, { data: {} })).status()).toBe(403);
   }
 });
 test("unmapped users receive no session", async ({ page }) => {
   await page.goto("/");
   await signIn(page, "Guest");
-  await expect(
-    page.getByText("Ask your administrator for access to this archive."),
-  ).toBeVisible();
-  expect(
-    (await page.request.post("/api/archive/fleet", { data: {} })).status(),
-  ).toBe(401);
+  await expect(page.getByText("Ask your administrator for access to this archive.")).toBeVisible();
+  expect((await page.request.post("/api/archive/fleet", { data: {} })).status()).toBe(401);
 });
 
-function presentationReport(
-  module: "warehouse-artifacts" | "warehouse-windows",
-  query: unknown,
-) {
-  const factory =
-    module === "warehouse-artifacts"
-      ? "warehouseArtifactCase"
-      : "warehouseWindowCase";
+function presentationReport(module: "warehouse-artifacts" | "warehouse-windows", query: unknown) {
+  const factory = module === "warehouse-artifacts" ? "warehouseArtifactCase" : "warehouseWindowCase";
   const script = `import { ${factory} as fixture } from "./vendor/culprit/app/src/test/${module}.ts";
     const value = fixture(JSON.parse(process.argv[1]));
     console.log(JSON.stringify(value, (_,v)=>typeof v==="bigint"?v.toString():v));`;
@@ -189,21 +184,12 @@ test("original inventory and paged window stay bound to the investigation on a n
   await page.getByRole("link", { name: "Orders" }).click();
   await page.getByRole("button", { name: /operational-samples/ }).click();
   await page.getByRole("button", { name: "Read full original" }).click();
-  await expect(
-    page.getByText("presentation-only", { exact: true }),
-  ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Published findings and changes" })
-    .click();
+  await expect(page.getByText("presentation-only", { exact: true })).toBeVisible();
   await expect(page.getByText("Historical setting difference")).toBeVisible();
   await page.getByRole("button", { name: "Next page" }).click();
   await expect(page.getByRole("button", { name: "Next page" })).toBeDisabled();
   await expect(page.getByText("Page 2", { exact: true })).toBeVisible();
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  ).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({
     path: info.outputPath("mobile-investigation.png"),
     fullPage: true,
@@ -222,18 +208,14 @@ test("an authenticated shared link opens directly and preserves the archived rev
   await expect(page.getByRole("link", { name: "Orders" })).toBeVisible();
   await page.screenshot({ path: info.outputPath("fleet.png") });
   await page.getByRole("link", { name: "Orders" }).click();
-  const link = await page
-    .getByRole("link", { name: "Link to this incident" })
-    .getAttribute("href");
+  const link = await page.getByRole("link", { name: "Link to this incident" }).getAttribute("href");
   await page.goto(link!);
   await expect(page.getByText("Blocked checkout")).toBeVisible();
   await page.screenshot({ path: info.outputPath("incident.png") });
   const outdated = new URL(page.url());
   outdated.searchParams.set("revision", "unknown");
   await page.goto(outdated.href);
-  await expect(page.getByRole("alert")).toContainText(
-    "different archive revision",
-  );
+  await expect(page.getByRole("alert")).toContainText("different archive revision");
 });
 
 test("a database assignment authorizes the exact namespace and never grants fleet access", async ({
@@ -241,35 +223,20 @@ test("a database assignment authorizes the exact namespace and never grants flee
 }) => {
   await page.goto("/");
   await signIn(page, "Orders team");
-  await expect(
-    page.getByRole("heading", { name: "Assigned databases" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Assigned databases" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Orders" })).toBeVisible();
-  const archives = await (
-    await page.request.get("/api/archive/connections")
-  ).json();
-  expect(
-    archives.map((a: { reference: { name: string } }) => a.reference.name),
-  ).toEqual(["production"]);
+  const archives = await (await page.request.get("/api/archive/connections")).json();
+  expect(archives.map((a: { reference: { name: string } }) => a.reference.name)).toEqual(["production"]);
   const connection = archives[0].reference;
-  const post = (path: string, data: unknown) =>
-    page.request.post("/api/archive/" + path, { data });
+  const post = (path: string, data: unknown) => page.request.post("/api/archive/" + path, { data });
   expect((await post("fleet", { connection })).status()).toBe(403);
   for (const different of [
     { ...resource, namespace_id: "d".repeat(64) },
     { ...resource, database: "d".repeat(64) },
   ]) {
-    expect(
-      (
-        await post("incident", { connection, resource: different, around })
-      ).status(),
-    ).toBe(403);
+    expect((await post("incident", { connection, resource: different, around })).status()).toBe(403);
     for (const path of ["window", "artifacts"])
-      expect(
-        (
-          await post(path, { connection, request: { resource: different } })
-        ).status(),
-      ).toBe(403);
+      expect((await post(path, { connection, request: { resource: different } })).status()).toBe(403);
   }
   expect(
     (
@@ -302,12 +269,8 @@ test("saved investigations preserve their source scope and disappear after the i
   await page.getByRole("button", { name: "Save", exact: true }).click();
   const saved = page.getByRole("link", { name: "Checkout review" });
   await expect(saved).toBeVisible();
-  const bookmarks = await (
-    await page.request.get("/api/workspace/saved")
-  ).json();
-  const item = bookmarks.find(
-    (b: { title: string }) => b.title === "Checkout review",
-  );
+  const bookmarks = await (await page.request.get("/api/workspace/saved")).json();
+  const item = bookmarks.find((b: { title: string }) => b.title === "Checkout review");
   expect(item.resource).toEqual(resource);
   expect(
     (
@@ -326,17 +289,13 @@ test("saved investigations preserve their source scope and disappear after the i
   await page.getByRole("button", { name: "Sign out" }).click();
   await page.goto("/");
   await signIn(page, "Viewer");
-  expect(await (await page.request.get("/api/workspace/saved")).json()).toEqual(
-    [],
-  );
+  expect(await (await page.request.get("/api/workspace/saved")).json()).toEqual([]);
   await page.getByRole("button", { name: "Sign out" }).click();
   await page.goto("/");
   await signIn(page, "DBA");
   await page.getByText("Saved investigations", { exact: true }).click();
   await page.getByRole("button", { name: "Remove Checkout review" }).click();
-  await expect(
-    page.getByText("You have no saved investigations."),
-  ).toBeVisible();
+  await expect(page.getByText("You have no saved investigations.")).toBeVisible();
 });
 
 test("an explicit UTC range stays selected across workload, operational and schema reads", async ({
@@ -362,35 +321,25 @@ test("an explicit UTC range stays selected across workload, operational and sche
   await page.getByRole("link", { name: "Orders" }).click();
   await page.getByRole("link", { name: "Workload", exact: true }).click();
   await page.locator(".range-control summary").click();
-  await page
-    .getByLabel("From (UTC)", { exact: true })
-    .fill("2026-11-22T09:57:00");
+  await page.getByLabel("From (UTC)", { exact: true }).fill("2026-11-22T09:57:00");
   await page.getByRole("button", { name: "Open window" }).click();
   await expect(page).toHaveURL(/asof=/);
+  await expect(page).toHaveURL(/from=2026-11-22T09%3A57%3A00.000Z/);
   await expect(
-    page.getByText(
-      "No compatible workload intervals were returned for this window.",
-    ),
+    page.locator(".empty-result").getByRole("heading", {
+      name: "Some data could not be loaded",
+    }),
   ).toBeVisible();
-  await page
-    .getByRole("link", { name: "Schema & advisors", exact: true })
-    .click();
+  await page.getByRole("link", { name: "Schema & advisors", exact: true }).click();
+  await page.getByRole("button", { name: "Advisors and changes", exact: true }).click();
   await expect(page.getByText("Historical setting difference")).toBeVisible();
   await page.getByRole("button", { name: /^Indexes & DDL/ }).click();
   await expect(
-    page.getByText(
-      "No matching findings or changes in this published analysis.",
-    ),
+    page.getByText("No matching findings or changes in this published analysis."),
   ).toBeVisible();
-  await page
-    .getByRole("link", { name: "Timeline & coverage", exact: true })
-    .click();
-  await expect(
-    page.getByRole("heading", { name: "Incident revisions" }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("heading", { name: "Original evidence coverage" }),
-  ).toBeVisible();
+  await page.getByRole("link", { name: "Timeline & coverage", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Incident revisions" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Original evidence coverage" })).toBeVisible();
 });
 
 test("regional fleets restrict discovery, isolate an unavailable archive and route duplicate database names", async ({
@@ -416,49 +365,36 @@ test("regional fleets restrict discovery, isolate an unavailable archive and rou
     return route.fulfill({ json: value });
   });
   await page.goto("/");
-  expect(
-    (await (await page.request.get("/api/session")).json()).regions,
-  ).toEqual({});
+  expect((await (await page.request.get("/api/session")).json()).regions).toEqual({});
   await signIn(page, "Regional DBA");
   const us = page.getByRole("article").filter({ hasText: "United States" });
   const europe = page.getByRole("article").filter({ hasText: "Europe" });
   await expect(us.locator("dd").first()).toHaveText("1");
-  await expect(europe.getByRole("alert")).toHaveText(
-    "European archive unavailable",
-  );
-  expect(
-    (await (await page.request.get("/api/session")).json()).regions,
-  ).toEqual({ production: "United States", restricted: "Europe" });
+  await expect(europe.getByRole("alert")).toHaveText("European archive unavailable");
+  expect((await (await page.request.get("/api/session")).json()).regions).toEqual({
+    production: "United States",
+    restricted: "Europe",
+  });
   expect(await page.getByText("Japan").count()).toBe(0);
   expect(reads.sort()).toEqual(["production", "restricted"]);
   europeOffline = false;
   await europe.getByRole("link", { name: "Open fleet" }).click();
   await page.getByRole("link", { name: "Orders", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "restricted blocking incident" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "restricted blocking incident" })).toBeVisible();
   const euLink = page.url();
   await page.getByRole("button", { name: "Archive", exact: true }).click();
   await page.getByRole("option", { name: /production/ }).click();
   await page.getByRole("link", { name: "Orders", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "production blocking incident" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "production blocking incident" })).toBeVisible();
   expect(new URL(page.url()).searchParams.get("database")).toBe(
     new URL(euLink).searchParams.get("database"),
   );
   await page.goto(euLink);
-  await expect(
-    page.getByRole("heading", { name: "restricted blocking incident" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "restricted blocking incident" })).toBeVisible();
 });
 
-test("MCP endpoint publishes RFC 9728 OAuth metadata and enforces Entra/OIDC RBAC", async ({
-  page,
-}) => {
-  const metaRes = await page.request.get(
-    "/.well-known/oauth-protected-resource",
-  );
+test("MCP endpoint publishes RFC 9728 OAuth metadata and enforces Entra/OIDC RBAC", async ({ page }) => {
+  const metaRes = await page.request.get("/.well-known/oauth-protected-resource");
   expect(metaRes.status()).toBe(200);
   const meta = await metaRes.json();
   expect(meta.resource).toContain("/mcp");
@@ -468,9 +404,7 @@ test("MCP endpoint publishes RFC 9728 OAuth metadata and enforces Entra/OIDC RBA
     data: { jsonrpc: "2.0", id: 1, method: "tools/list" },
   });
   expect(unauthRes.status()).toBe(401);
-  expect(unauthRes.headers()["www-authenticate"]).toContain(
-    "resource_metadata=",
-  );
+  expect(unauthRes.headers()["www-authenticate"]).toContain("resource_metadata=");
 
   const badBearer = await page.request.post("/mcp", {
     headers: { Authorization: "Bearer invalid.jwt.token" },

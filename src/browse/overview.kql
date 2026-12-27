@@ -1,0 +1,68 @@
+// A route can outlive a database. Choose its latest unambiguous owner
+// before looking for samples and never combine two sample sources.
+let Recent = materialize(Published
+    | where CollectedUntil between (pFrom .. pUntil)
+    | project DatabaseSelector, ResourceId, DatabaseIdentified, Engine, SourceId, RangeId, CollectedUntil, MarkerTrusted, OwnerTrusted,
+        ObservationId, IntervalFrom, IntervalUntil, SourceDescription=iff(RangeKind == "time-window",SourceDescription,""),
+        Batches, DeliveredRows, ReferencesComplete, ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence);
+let Current = Recent
+    | summarize Newest=max(CollectedUntil), Uncertain=maxif(CollectedUntil, not(OwnerTrusted)) by DatabaseSelector, ResourceId, Engine
+    | summarize Choices=count(), take_any(ResourceId, Engine, Uncertain) by DatabaseSelector, Newest
+    | summarize arg_max(Newest, *) by DatabaseSelector
+    | where Choices == 1 and (isnull(Uncertain) or Uncertain < Newest)
+    | project DatabaseSelector, ResourceId, Engine;
+let Candidates = materialize(Recent
+    | where isnotempty(SourceDescription)
+    | join kind=leftsemi Current on DatabaseSelector, ResourceId, Engine
+    | extend Observation=parse_json(SourceDescription).observation
+    | where tostring(Observation.kind) == "retained-samples"
+    | extend History=Observation.data,
+        MeasuredUntil=iff(MarkerTrusted,todatetime(Observation.data.until),coalesce(IntervalUntil,CollectedUntil))
+    | project-away SourceDescription, Observation);
+let Sources = Candidates
+    | where MarkerTrusted
+    | summarize Owners=make_set(SourceId, 2), Missing=countif(isnull(MeasuredUntil)) by DatabaseSelector
+    | where array_length(Owners) == 1 and Missing == 0;
+// A later delivery of an earlier sample window is not a newer measurement.
+// Check completeness after selection so a broken head cannot expose old data.
+let Heads = materialize(Candidates
+    | where DatabaseSelector in (Sources | project DatabaseSelector)
+    | summarize Copies=count(), take_any(*) by DatabaseSelector, MeasuredUntil
+    | summarize arg_max(MeasuredUntil, *) by DatabaseSelector
+    | where Copies == 1 and MarkerTrusted and DatabaseIdentified and ReferencesComplete and isnotempty(SourceId)
+    | where DeliveredRows > 0 and DeliveredRows == tolong(History.expected_samples)
+    | where IntervalFrom == todatetime(History.from) and IntervalUntil == MeasuredUntil
+    | where MeasuredUntil > pFrom and MeasuredUntil <= CollectedUntil
+    | project RangeId, DatabaseSelector, ResourceId, History, CollectedUntil, Batches, ManifestSha256,
+        OutboxId, OwnerEpoch, CaptureSequence, ReferencesComplete,
+        Kind="sample", Expected=DeliveredRows, TableName="CulpritResourceSamplesV2", StreamName="resource-samples",
+        Binding=tostring(pack_array(ResourceId, SourceId, Engine, ObservationId, IntervalFrom, IntervalUntil)));
+let Physical = materialize(CulpritResourceSamplesV2
+    | where ContractId == pContract and CollectedUntil between (pFrom .. pUntil)
+    | where RangeId in (Heads | project RangeId)
+    | distinct *
+    | project Kind="sample", RangeId, BatchId, RowOrdinal, CollectedUntil, ResourceKind, SchemaDigest,
+        ReferencesComplete, ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence,
+        Binding=tostring(pack_array(ResourceId, SourceId, Engine, ObservationId, IntervalFrom, IntervalUntil)),
+        SampleAt, DataIoAccounting, HasReplicaId, ReplicaId, ReplicaRole, Metrics, NativeSample);
+let Accepted = CheckDeliveries(Heads, Physical) | where Complete | project RangeId;
+// One complete native capture per route. Do not equate independent samples
+// at the same clock, or count duplicate deliveries as a trend.
+Physical
+| where RangeId in (Accepted)
+| summarize Copies=count(), take_any(DataIoAccounting, HasReplicaId, ReplicaId, ReplicaRole, Metrics, NativeSample) by RangeId, SampleAt
+| join kind=inner (Heads | project RangeId, DatabaseSelector, ResourceId, History, CollectedUntil) on RangeId
+| extend Good=Copies == 1 and isempty(NativeSample) and isnotnull(SampleAt)
+      and SampleAt >= todatetime(History.from) and SampleAt < todatetime(History.until)
+      and HasReplicaId == isnotempty(ReplicaId)
+| order by RangeId asc, SampleAt desc
+| extend Position=row_number(1, RangeId != prev(RangeId))
+| summarize Bad=countif(not(coalesce(Good,false))),
+    Samples=make_list_if(bag_pack("SampleAt",SampleAt,"DataIoAccounting",DataIoAccounting,
+        "ReplicaId",iff(HasReplicaId,pack_array(ReplicaId)[0],dynamic(null)),
+        "ReplicaRole",parse_json(ReplicaRole),"NativeSample",dynamic(null),"Metrics",parse_json(Metrics)),
+        Position <= 12 and SampleAt >= pFrom, 12),
+    Header=take_any(History)
+    by DatabaseSelector, ResourceId, CollectedUntil
+| where Bad == 0 and array_length(Samples) > 0
+| project DatabaseSelector, ResourceId, Collected=tostring(CollectedUntil), Header=tostring(Header), Samples=tostring(Samples)

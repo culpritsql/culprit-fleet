@@ -1,0 +1,119 @@
+// A known SQL Server route remains a supported, bounded read even when no
+// capture overlaps the window. An unsupported engine uses its native reader.
+let Route = print Kind="engine", Data=SelectedEngine;
+let Streams = datatable(Family:string, Kind:string, TableName:string, StreamName:string) [
+    "activity", "activity", "CulpritActivityV1", "activity-observations",
+    "retained-samples", "sample", "CulpritResourceSamplesV2", "resource-samples",
+    "retained-events", "deadlock", "CulpritDeadlocksV1", "deadlock-events",
+    "wait-counters", "wait", "CulpritWaitCountersV1", "wait-counter-samples"
+];
+let Captures = materialize(Published
+    | where SelectedEngine == "mssql" and isnotempty(SelectedResourceId)
+    | where Engine == SelectedEngine and ResourceId == SelectedResourceId and CollectedUntil >= pFrom
+    | where RangeKind in ("current", "time-window")
+    | extend StartAt=coalesce(IntervalFrom,ObservedFrom,ObservedAt,CollectedFrom),
+             EndAt=coalesce(IntervalUntil,ObservedUntil,ObservedAt,CollectedUntil)
+    | where StartAt < pUntil and (EndAt > pFrom or StartAt >= pFrom)
+    | extend Observation=parse_json(SourceDescription).observation
+    | extend Family=iff(Dataset == "mssql.wait-counters","wait-counters",tostring(Observation.kind)), D=Observation.data
+    | join kind=inner Streams on Family
+    | extend H=iff(Kind == "wait",D.sources[0],D.coverage)
+    // StateSourceCoverage::observed distinguishes a measured empty set
+    // from a collected positive result. Both need an uninterrupted read.
+    | extend SnapshotOk=DeliveredRows >= 0 and tostring(H.state) == iff(DeliveredRows == 0,"empty","collected")
+                  and tobool(H.complete_scope)
+                  and isempty(H.error_code) and isempty(H.stopped) and tolong(H.records) == DeliveredRows,
+             WindowOk=todatetime(D.from) == IntervalFrom and todatetime(D.until) == IntervalUntil
+                  and IntervalUntil <= todatetime(D.observed_at) and todatetime(D.observed_at) <= CollectedUntil,
+             PointOk=todatetime(D.observed_from) == ObservedFrom and todatetime(D.observed_until) == ObservedUntil
+                  and ObservedUntil <= CollectedUntil
+    | extend ReadOk=MarkerTrusted and DatabaseIdentified and case(
+            Kind == "activity", SnapshotOk and PointOk and ObservedAt == todatetime(D.at)
+                 and tolong(D.observations) == DeliveredRows and tolong(D.native_rows) == DeliveredRows,
+            Kind == "wait", SnapshotOk and PointOk and array_length(D.sources) == 1 and tolong(D.records) == DeliveredRows,
+            Kind == "sample", WindowOk and tolong(D.expected_samples) == DeliveredRows
+                 and todatetime(D.available_from) <= IntervalFrom and todatetime(D.available_until) >= IntervalUntil,
+            WindowOk and isempty(D.unavailable_error) and isempty(D.read_until)),
+         Retained=Kind != "deadlock" or (tobool(D.history_complete) and todatetime(D.retained_from) <= IntervalFrom)
+    | project Kind, RangeId, MarkerTrusted, TableName, StreamName, Expected=DeliveredRows, Batches, ReferencesComplete, CollectedUntil,
+        ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence,
+        Binding=tostring(pack_array(ResourceId,SourceId,Engine,ObservationId,Dataset,IntervalFrom,IntervalUntil,ObservedFrom,ObservedUntil,ObservedAt)),
+        Family, Dataset, SourceName, StartAt, EndAt, ReadOk, Retained,
+        Origin=bag_pack("capture",bag_pack("observation_id",ObservationId,"revision",bag_pack("outbox_id",OutboxId,
+            "owner_epoch",tostring(OwnerEpoch),"sequence",tostring(CaptureSequence))),
+            "manifest_sha256",ManifestSha256,"source_scope_id",SourceId)
+    // Keep an incomplete boundary for disputed reads, never their measurements.
+    | summarize take_any(*) by RangeId, Kind);
+let Start = toscalar(Captures | summarize min(CollectedUntil));
+// DISTINCT covers the entire physical row. Conflicting copies at the same
+// receipt are rejected by CheckDeliveries even if their display fields agree.
+let Physical = materialize(union
+    (CulpritActivityV1 | extend Kind="activity"),
+    (CulpritResourceSamplesV2 | extend Kind="sample"),
+    (CulpritWaitCountersV1 | extend Kind="wait"),
+    (CulpritDeadlocksV1 | extend Kind="deadlock")
+    | where ContractId == pContract and ResourceId == SelectedResourceId and CollectedUntil between (Start .. pAsOf)
+    | where RangeId in (Captures | where MarkerTrusted | project RangeId)
+    | distinct *
+    | project Kind, RangeId, BatchId, RowOrdinal, CollectedUntil, ResourceKind, SchemaDigest, ReferencesComplete,
+        ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence,
+        Binding=tostring(pack_array(ResourceId,SourceId,Engine,ObservationId,Dataset,IntervalFrom,IntervalUntil,ObservedFrom,ObservedUntil,ObservedAt)),
+        SessionId, SessionGeneration, Idle, WaitingOnLock, OpenTransactions, WaitOwners, ElapsedMs, WaitElapsedMs, TransactionAgeMs,
+        SampleAt, Metrics, HasReplicaId, ReplicaId, ReplicaRole, DataIoAccounting, NativeSample,
+        NativeSource, WaitType, MeasurementScope, ResetKind, ResetValue, HasResetValue, WaitingTasks, WaitTimeMs, SignalWaitTimeMs, MaxWaitTimeMs,
+        EventAt, ProcessCount, VictimCount, ResourceCount, EventPosition, GraphOrdinal);
+let Sessions = Physical
+    | where Kind == "activity"
+    | extend Locked=coalesce(WaitingOnLock,false), InTransaction=Idle and (OpenTransactions>0 or isnotnull(TransactionAgeMs)),
+        Owners=iff(isempty(WaitOwners),dynamic([]),parse_json(WaitOwners))
+    | extend Measured=isnotempty(SessionId) and isnotempty(SessionGeneration) and isnotnull(Idle) and isnotnull(array_length(Owners)),
+        Owners=iff(array_length(Owners)>0,Owners,dynamic([{}]))
+    | mv-apply Owner=Owners on (summarize Blockers=countif(tostring(Owner.kind) in ("session","transaction")))
+    | summarize Active=countif(not(Idle))>0, Blocked=countif(Locked or Blockers>0)>0,
+        InTx=countif(InTransaction)>0, Waiting=countif(Locked)>0,
+        Elapsed=max(tolong(ElapsedMs)), Waited=max(tolong(WaitElapsedMs)), Age=max(tolong(TransactionAgeMs)),
+        Invalid=countif(not(Measured)), N=count() by RangeId, SessionId, SessionGeneration
+    | summarize Active=countif(Active), Blocked=countif(Blocked), InTx=countif(InTx), Waiting=countif(Waiting),
+        Elapsed=max(Elapsed), Waited=max(Waited), Age=max(Age), Invalid=sum(Invalid), N=sum(N) by RangeId
+    | project RangeId, ValidSessions=Invalid==0,
+        Activity=bag_pack("active",Active,"blocked",Blocked,"idle_tx",InTx,"waiting",Waiting,
+            "elapsed",Elapsed,"waited",Waited,"age",Age,"rows",N);
+// Unknown-reset counters establish observation boundaries, never deltas. Count
+// them on the server rather than sending every cumulative counter to the client.
+let CounterRows = materialize(Physical
+    | where Kind == "wait"
+    | summarize Copies=count(), take_any(MeasurementScope,ResetKind,HasResetValue,ResetValue,WaitingTasks,WaitTimeMs,
+        SignalWaitTimeMs,MaxWaitTimeMs) by RangeId, NativeSource, WaitType
+    | extend Unknown=ResetKind == "unknown"
+    | extend Valid=Copies == 1 and isnotempty(NativeSource) and isnotempty(WaitType)
+        and HasResetValue == isnotempty(ResetValue) and (Unknown == not(HasResetValue))
+        and ResetKind in ("unknown","at","generation") and MeasurementScope == "database"
+        and WaitingTasks>=0 and WaitTimeMs>=0 and SignalWaitTimeMs>=0 and MaxWaitTimeMs>=0);
+let WaitSummary = CounterRows
+    | summarize UnknownRows=countif(Unknown), ValidCounters=countif(not(coalesce(Valid,false)))==0 by RangeId;
+let Markers = Captures
+    | join kind=inner (CheckDeliveries(Captures,Physical)) on RangeId, Kind
+    | join kind=leftouter Sessions on RangeId
+    | join kind=leftouter WaitSummary on RangeId
+    | project Kind="capture", Data=tostring(bag_pack("id",RangeId,"family",Family,"source",iff(isempty(Dataset),SourceName,Dataset),
+        "original",Origin,"from",StartAt,"until",EndAt,"collected",CollectedUntil,"rows",Expected,
+        "delivered",MarkerTrusted and Complete and coalesce(ValidSessions,true) and coalesce(ValidCounters,true),
+        "read_complete",coalesce(ReadOk,false) and ReferencesComplete,"history_complete",coalesce(Retained,false),
+        "unknown_waits",coalesce(UnknownRows,long(0)),"activity",Activity));
+let Samples = Physical
+    | where Kind == "sample" and isempty(NativeSample) and HasReplicaId == isnotempty(ReplicaId)
+    | project Kind, Data=tostring(bag_pack("id",RangeId,"at",SampleAt,"metrics",parse_json(Metrics),
+        "replica_id",iff(HasReplicaId,pack_array(ReplicaId)[0],dynamic(null)),
+        "replica_role",parse_json(ReplicaRole),"data_io_accounting",DataIoAccounting));
+let Waits = CounterRows
+    | where Valid and not(Unknown)
+    | project Kind="wait", Data=tostring(bag_pack("id",RangeId,"source",NativeSource,"wait_type",WaitType,
+        "scope",MeasurementScope,"reset_kind",ResetKind,"reset_value",ResetValue,"waiting_tasks_count",tostring(WaitingTasks),
+        "wait_time_ms",tostring(WaitTimeMs),"signal_wait_time_ms",tostring(SignalWaitTimeMs),"max_wait_time_ms",tostring(MaxWaitTimeMs)));
+let Deadlocks = Physical
+    | where Kind == "deadlock"
+    | project Kind, Data=tostring(bag_pack("id",RangeId,"at",EventAt,"processes",ProcessCount,"victims",VictimCount,
+        "resources",ResourceCount,"position",EventPosition,"ordinal",GraphOrdinal));
+union Route, Markers, Samples, Waits, Deadlocks
+| project Kind, Data
+| take 10001

@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ToolDialog } from "./ToolDialog";
+import "./quick-jump.css";
 import {
   Activity,
   Command,
@@ -21,25 +23,8 @@ import {
 } from "./navigation";
 import { THEMES, setThemeChoice } from "./themes";
 import { LOCALES, setLocale, useLocale, w } from "./i18n";
-import type { Engine } from "../../vendor/culprit/app/src/gen/Engine";
-import type { WarehouseFleetRow } from "../../vendor/culprit/app/src/gen/WarehouseFleetRow";
-import type { WarehouseConnectionRef, PublishedResourceSelector } from "./api";
-
-export interface PaletteResource {
-  name: string;
-  engine: Engine;
-  environment?: string | null;
-  archive: WarehouseConnectionRef;
-  selector: PublishedResourceSelector;
-  around: string;
-  freshness?: WarehouseFleetRow["freshness"];
-  sharedGroup?: WarehouseFleetRow["shared_group"];
-  activeIncidents?: number;
-  cpuPct?: number | null;
-  memoryPct?: number | null;
-  dominantWait?: string | null;
-  latestCollectedUntil?: string;
-}
+import type { WarehouseConnectionRef } from "./api";
+import type { DatabaseDestination } from "./databaseDirectory";
 
 export interface PaletteDemoScenario {
   label: string;
@@ -56,35 +41,27 @@ interface Item {
   run: () => void;
 }
 
-export function CommandPalette({
-  connections,
-  regions,
-  knownResources,
-  investigating,
-  demoScenarios = [],
-}: {
+type PaletteProps = {
   connections: WarehouseConnectionRef[];
   regions: Record<string, string>;
-  knownResources: PaletteResource[];
+  knownResources: DatabaseDestination[];
   investigating: boolean;
   demoScenarios?: PaletteDemoScenario[];
-}) {
-  const locale = useLocale();
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
+};
 
+export function CommandPalette(props: PaletteProps) {
+  const [open, setOpen] = useState(false);
   useEffect(() => {
+    const canOpen = () => !document.querySelector("dialog[open]");
     const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        setOpen((v) => !v);
-      } else if (event.key === "Escape" && open) {
-        setOpen(false);
-      }
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return;
+      if (event.isComposing || event.repeat || (!open && !canOpen())) return;
+      event.preventDefault();
+      setOpen(!open);
     };
-    const onOpenEvent = () => setOpen(true);
+    const onOpenEvent = () => {
+      if (canOpen()) setOpen(true);
+    };
     window.addEventListener("keydown", onKey);
     window.addEventListener("open-command-palette", onOpenEvent);
     return () => {
@@ -92,15 +69,22 @@ export function CommandPalette({
       window.removeEventListener("open-command-palette", onOpenEvent);
     };
   }, [open]);
+  return open ? <Destinations {...props} onClose={() => setOpen(false)} /> : null;
+}
 
-  useEffect(() => {
-    if (open) {
-      setQuery("");
-      setActive(0);
-      requestAnimationFrame(() => inputRef.current?.focus());
-    }
-  }, [open]);
-
+function Destinations({
+  connections,
+  regions,
+  knownResources,
+  investigating,
+  demoScenarios,
+  onClose,
+}: PaletteProps & { onClose: () => void }) {
+  const locale = useLocale();
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const listId = useId();
+  const highlighted = useRef<HTMLButtonElement>(null);
   const items = useMemo<Item[]>(() => {
     void locale;
     const sectionItems: { key: Section; label: string }[] = [
@@ -111,7 +95,7 @@ export function CommandPalette({
       { key: "timeline", label: w.timeline },
     ];
     const list: Item[] = [];
-    for (const demo of demoScenarios) {
+    for (const demo of demoScenarios ?? []) {
       list.push({
         id: "demo:" + demo.label,
         group: w.showcaseScenarios,
@@ -126,7 +110,7 @@ export function CommandPalette({
         id: "nav:regions",
         group: w.navigation,
         label: w.regionalFleetsOverview,
-        detail: `${connections.length} ${w.archive.toLowerCase()}`,
+        detail: String(connections.length),
         icon: Globe2,
         run: () => navigate(regionsUrl()),
       });
@@ -136,26 +120,19 @@ export function CommandPalette({
         id: "archive:" + conn.name,
         group: w.archive,
         label: conn.name,
-        detail: regions[conn.name]
-          ? `${regions[conn.name]} · ${w.openFleet}`
-          : w.openFleet,
+        detail: regions[conn.name] ? `${regions[conn.name]} · ${w.openFleet}` : w.openFleet,
         icon: Layers3,
         run: () => navigate(archiveUrl(conn.name)),
       });
     }
     for (const db of knownResources) {
       list.push({
-        id: `db:${db.archive.name}:${db.selector.database}`,
+        id: JSON.stringify(["database", db.archive, db.selector]),
         group: w.databasesGroup,
         label: db.name,
-        detail: [db.engine.toUpperCase(), db.environment, db.archive.name]
-          .filter(Boolean)
-          .join(" · "),
+        detail: [db.engine.toUpperCase(), db.environment, db.archive.name].filter(Boolean).join(" · "),
         icon: Database,
-        run: () =>
-          navigate(
-            investigationUrl(db.archive, db.selector, db.around, "incident"),
-          ),
+        run: () => navigate(investigationUrl(db.archive, db.selector, db.around, "incident")),
       });
     }
     if (investigating) {
@@ -184,7 +161,7 @@ export function CommandPalette({
         id: "lang:" + loc.code,
         group: w.language,
         label: `${w.language}: ${loc.nativeName}`,
-        detail: loc.englishName,
+        detail: loc.nativeName !== loc.englishName ? loc.englishName : undefined,
         icon: Languages,
         run: () => setLocale(loc.code),
       });
@@ -197,105 +174,97 @@ export function CommandPalette({
         item.group.toLowerCase().includes(q) ||
         (item.detail?.toLowerCase().includes(q) ?? false),
     );
-  }, [
-    connections,
-    regions,
-    knownResources,
-    investigating,
-    demoScenarios,
-    query,
-    locale,
-  ]);
+  }, [connections, regions, knownResources, investigating, demoScenarios, query, locale]);
 
-  if (!open) return null;
+  const selected = Math.min(active, items.length - 1);
+  useLayoutEffect(() => {
+    highlighted.current?.scrollIntoView({ block: "nearest" });
+  }, [selected, query, items.length]);
 
-  const clampedActive = Math.min(active, Math.max(0, items.length - 1));
+  function choose(item: Item) {
+    onClose();
+    item.run();
+  }
 
   return (
-    <div
-      className="palette-backdrop"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) setOpen(false);
-      }}
-    >
-      <div
-        className="palette-modal panel"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Quick jump"
-      >
-        <div className="palette-search">
-          <Search size={16} />
-          <input
-            ref={inputRef}
-            value={query}
-            placeholder={w.searchJumpPlaceholder}
-            aria-label="Jump to database, region, view or theme"
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setActive(0);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowDown") {
-                e.preventDefault();
-                setActive((i) => Math.min(items.length - 1, i + 1));
-              } else if (e.key === "ArrowUp") {
-                e.preventDefault();
-                setActive((i) => Math.max(0, i - 1));
-              } else if (e.key === "Enter" && items[clampedActive]) {
-                e.preventDefault();
-                items[clampedActive].run();
-                setOpen(false);
-              }
-            }}
-          />
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Close quick jump"
-            onClick={() => setOpen(false)}
-          >
-            <X size={15} />
-          </button>
-        </div>
-        <div className="palette-results">
-          {items.length === 0 ? (
-            <p className="palette-empty">{w.noPaletteMatches}</p>
-          ) : (
-            items.map((item, index) => {
-              const Icon = item.icon;
-              const prevGroup = index > 0 ? items[index - 1].group : null;
-              return (
-                <div key={item.id}>
-                  {item.group !== prevGroup && (
-                    <div className="palette-group">{item.group}</div>
-                  )}
-                  <button
-                    type="button"
-                    className="palette-item"
-                    data-active={index === clampedActive}
-                    onMouseEnter={() => setActive(index)}
-                    onClick={() => {
-                      item.run();
-                      setOpen(false);
-                    }}
-                  >
-                    <Icon size={15} />
-                    <span className="palette-item-label">{item.label}</span>
-                    {item.detail && <small>{item.detail}</small>}
-                  </button>
-                </div>
-              );
-            })
-          )}
-        </div>
-        <footer className="palette-foot">
-          <span>
-            <Command size={12} /> Use ↑↓ to navigate · Enter to open · Esc to
-            dismiss
-          </span>
-        </footer>
+    <ToolDialog className="palette-modal" label={w.commandPalette} onClose={onClose}>
+      <div className="palette-search">
+        <Search size={16} aria-hidden />
+        <input
+          role="combobox"
+          value={query}
+          placeholder={w.searchJumpPlaceholder}
+          aria-label={w.jumpSearch}
+          aria-controls={listId}
+          aria-expanded
+          aria-autocomplete="list"
+          aria-activedescendant={selected >= 0 ? listId + "-" + selected : undefined}
+          autoComplete="off"
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setActive(0);
+          }}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || selected < 0) return;
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+              event.preventDefault();
+              const step = event.key === "ArrowDown" ? 1 : -1;
+              setActive(Math.min(items.length - 1, Math.max(0, selected + step)));
+            } else if (event.key === "Enter") {
+              event.preventDefault();
+              choose(items[selected]);
+            }
+          }}
+        />
+        <button type="button" className="icon-button" aria-label={w.jumpClose} onClick={onClose}>
+          <X size={15} />
+        </button>
       </div>
-    </div>
+      <div id={listId} className="palette-results" role="listbox" aria-label={w.navigation}>
+        {items.map((item, index) => {
+          const Icon = item.icon;
+          const current = index === selected;
+          return (
+            <div key={item.id} role="presentation">
+              {item.group !== items[index - 1]?.group && (
+                <div className="palette-group" role="presentation">
+                  {item.group}
+                </div>
+              )}
+              <button
+                type="button"
+                role="option"
+                key={item.id}
+                tabIndex={-1}
+                id={listId + "-" + index}
+                ref={current ? highlighted : undefined}
+                className="palette-item"
+                aria-selected={current}
+                data-active={current}
+                onPointerMove={(event) => {
+                  if (!current && event.pointerType === "mouse") setActive(index);
+                }}
+                onClick={() => choose(item)}
+              >
+                <Icon size={15} aria-hidden />
+                <span className="palette-item-label">{item.label}</span>
+                {item.detail && <small>{item.detail}</small>}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      {!items.length && (
+        <p className="palette-empty" role="status">
+          {w.noPaletteMatches}
+        </p>
+      )}
+      <footer className="palette-foot">
+        <span>
+          <Command size={12} aria-hidden />
+          {w.paletteFootHint}
+        </span>
+      </footer>
+    </ToolDialog>
   );
 }

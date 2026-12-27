@@ -1,0 +1,81 @@
+/* Responsive Breakpoints (including 390px mobile guard) */
+@media (max-width: 960px) {
+  .metrics-5 {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .chart-grid-3 {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 740px) {
+  .top-pill-label,
+  .top-pill kbd,
+  .brand-badge,
+  .top .workspace,
+  .divider {
+    display: none;
+  }
+  .top-inner {
+    gap: 6px;
+  }
+  .top-controls {
+    gap: 5px;
+  }
+  .top-pill {
+    padding: 6px 8px;
+  }
+  .crumb {
+    flex-wrap: wrap;
+  }
+  .metrics,
+  .metrics-5 {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 9px;
+  }
+  .metric {
+    padding: 13px;
+  }
+  .metric strong {
+    font-size: 25px;
+  }
+  .panel-head,
+  .table-foot {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .page-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .range-edit {
+    right: auto;
+    left: 0;
+  }
+  .range-control summary {
+    font-size: 11px;
+    max-width: 90vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .case-columns {
+    grid-template-columns: 1fr;
+  }
+  .case aside {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    padding: 14px 0 0;
+  }
+  .case {
+    padding: 15px;
+  }
+  .event-list li {
+    grid-template-columns: 1fr;
+  }
+  .time-row {
+    grid-template-columns: 1fr 1fr;
+  }
+  .rail {
+    display: none;
+  }
+}

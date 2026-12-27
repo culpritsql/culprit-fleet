@@ -1,0 +1,249 @@
+/* Synchronized Telemetry Correlation Strip */
+.corr-strip {
+  margin-bottom: 18px;
+  overflow: visible;
+  position: relative;
+}
+
+.corr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--muted) 45%, var(--panel));
+  flex-wrap: wrap;
+}
+
+.corr-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.corr-title svg {
+  color: var(--accent);
+}
+
+.corr-readout {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.corr-body {
+  position: relative;
+  padding: 12px 16px 10px;
+  display: grid;
+  gap: 8px;
+  user-select: none;
+}
+
+.corr-row {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.corr-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.corr-label-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 580;
+  color: var(--ink);
+}
+
+.corr-label-main svg {
+  color: var(--subtle);
+}
+
+.corr-label small {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.corr-track {
+  position: relative;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--muted) 65%, var(--panel));
+  overflow: hidden;
+  cursor: crosshair;
+}
+
+.corr-track-bars {
+  height: 50px;
+}
+
+.corr-track-curves {
+  height: 58px;
+}
+
+.corr-track-events {
+  height: 28px;
+}
+
+.corr-gridline {
+  position: absolute;
+  inset-block: 0;
+  width: 1px;
+  background: var(--line);
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.corr-bar-col {
+  position: absolute;
+  bottom: 0;
+  padding-inline: 1.5px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 1px;
+}
+
+.corr-seg {
+  display: block;
+  width: 100%;
+  min-height: 2px;
+  border-radius: 2px 2px 0 0;
+}
+
+.seg-lock {
+  background: #ef4444;
+}
+.seg-io {
+  background: #f59e0b;
+}
+.seg-log {
+  background: #f97316;
+}
+.seg-cpu {
+  background: #0ea5e9;
+}
+.seg-latch {
+  background: #ec4899;
+}
+.seg-memory {
+  background: #8b5cf6;
+}
+.seg-network {
+  background: #14b8a6;
+}
+.seg-other {
+  background: var(--subtle);
+}
+
+.corr-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.corr-event-rail {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 50%;
+  height: 1px;
+  background: var(--line-strong);
+}
+
+.corr-incident-span {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  min-width: 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--danger) 32%, transparent);
+  border: 1.5px solid var(--danger);
+}
+
+.corr-brush {
+  position: absolute;
+  inset-block: 0;
+  background: var(--accent-soft);
+  border-inline: 1.5px solid var(--accent);
+  pointer-events: none;
+}
+
+.corr-cursor {
+  position: absolute;
+  inset-block: 0;
+  width: 1.5px;
+  background: var(--ink);
+  opacity: 0.65;
+  pointer-events: none;
+}
+
+.corr-axis-row {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--subtle);
+}
+
+.corr-axis-hint {
+  font-size: 10.5px;
+}
+
+.corr-axis-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+
+.corr-floating-tooltip {
+  position: absolute;
+  top: 8px;
+  transform: translateX(-50%);
+  z-index: 25;
+  pointer-events: none;
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: var(--panel-elevated);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-lg);
+  font-size: 11.5px;
+  min-width: 190px;
+  max-width: 310px;
+}
+
+.corr-floating-tooltip strong {
+  display: block;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 3px;
+}
+
+.corr-tooltip-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.corr-tooltip-event {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+  font-weight: 560;
+}

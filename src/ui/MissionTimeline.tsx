@@ -1,677 +1,487 @@
-import type { IncidentReadReport } from "./archiveTypes";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
-  Activity,
-  ChevronDown,
-  ChevronUp,
-  Cpu,
-  Layers,
-  ShieldAlert,
-  ZoomIn,
-} from "lucide-react";
-import type { WarehouseWindowReport } from "../../vendor/culprit/app/src/gen/WarehouseWindowReport";
+  percent,
+  position,
+  stampMs,
+  timelineEvents,
+  eventTime,
+  type TimelineProps,
+  type TimelineEvent,
+  type Period,
+} from "./timelineEvents";
+import { TimelineMarkers } from "./TimelineMarkers";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { Activity, ChevronDown, ChevronUp, Cpu, Layers, Users, ZoomIn } from "lucide-react";
+import { navigate, rangeUrl, spaClick, type ArchiveRange } from "./navigation";
+import { AxisTimes, hasBlocking, sessionObservation } from "./SessionActivity";
 import {
-  navigate,
-  rangeUrl,
-  sectionUrl,
-  spaClick,
-  type ArchiveRange,
-} from "./navigation";
-import { pct, quantity, shortTime, stamp, waitTone } from "./shared";
+  resourceCeiling,
+  resourcePercent,
+  resourceSamples,
+  resourceSeries,
+  waitIntervals,
+} from "./resourceMeasurements";
+import { quantity, shortTime, stamp, waitTone } from "./shared";
+import { w } from "./i18n";
+import "./mission-timeline.css";
 
-function formatSpan(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) return "";
-  const mins = Math.round(ms / 60_000);
-  if (mins < 60) return `${mins}m`;
-  const h = Math.floor(mins / 60);
-  const rem = mins % 60;
-  return rem ? `${h}h ${rem}m` : `${h}h`;
+type Bucket = Period & { ms: number; segments: { tone: string; ms: number }[] };
+type Brush = [number, number];
+
+const GRID = [25, 50, 75];
+const MIN_ZOOM_MS = 60_000;
+const MIN_DRAG_PX = 8;
+const SAMPLE_HIT_PX = 8;
+const duration = (range: Period) => range.until - range.from;
+
+function telemetryLanes(report: TimelineProps["windowReport"], range: ArchiveRange) {
+  const samples = resourceSamples(report?.telemetry, range);
+  const series = [
+    { label: "CPU", tone: "cpu", stats: resourceSeries(samples, "cpu_pct") },
+    { label: "MEM", tone: "mem", stats: resourceSeries(samples, "memory_pct") },
+    { label: "I/O", tone: "io", stats: resourceSeries(samples, "data_io_pct") },
+  ].flatMap(({ stats, label, tone }) => (stats ? [{ stats, label, tone }] : []));
+  const ceiling = resourceCeiling(Math.max(0, ...series.map(({ stats }) => stats.peak)));
+  const start = Date.parse(range.from);
+  const end = Date.parse(range.until);
+  // Do not attribute a whole native counter interval to a small overlap.
+  const inside = (bucket: Bucket) =>
+    bucket.from >= start &&
+    bucket.until <= end &&
+    bucket.from < bucket.until &&
+    bucket.ms > 0 &&
+    Number.isFinite(bucket.ms);
+  const waits = waitIntervals(report?.telemetry, range)
+    .map((interval) => {
+      const segments = interval.waits
+        .filter((entry) => entry.wait_ms > 0)
+        .map((entry) => ({
+          tone: waitTone(entry.category),
+          ms: entry.wait_ms,
+        }));
+      return {
+        from: Date.parse(interval.from),
+        until: Date.parse(interval.until),
+        ms: segments.reduce((sum, entry) => sum + entry.ms, 0),
+        segments,
+      };
+    })
+    .filter(inside);
+  const workload = report?.workload;
+  const timeline =
+    workload?.kind === "evaluated" && workload.analysis.sections.length === 1
+      ? workload.analysis.sections[0].analysis.workload?.timeline
+      : null;
+  const execution =
+    timeline?.starts
+      .flatMap((from, index) => {
+        const ms = timeline.time_ms[index];
+        return ms == null
+          ? []
+          : [
+              {
+                from: Date.parse(from),
+                until: Date.parse(timeline.starts[index + 1] ?? timeline.end),
+                ms,
+                segments: [{ tone: "cpu", ms }],
+              },
+            ];
+      })
+      .filter(inside) ?? [];
+  const activity = (report?.telemetry?.activity ?? [])
+    .map(sessionObservation)
+    .filter((sample) => sample.ms >= start && sample.ms < end);
+  return { samples, series, ceiling, waits, execution, activity };
 }
 
-export function MissionTimeline({
-  windowReport,
-  incidentReport,
+type Lanes = ReturnType<typeof telemetryLanes>;
+
+function ActivityLane({
+  observations,
+  range,
+  cursor,
+}: {
+  observations: Lanes["activity"];
+  range: Period;
+  cursor: ReactNode;
+}) {
+  const peak = observations.reduce(
+    (value, { point }) =>
+      Math.max(value, point.active_sessions, point.blocked_sessions, point.waiting_on_lock_sessions),
+    0,
+  );
+  if (!peak && !observations.some(hasBlocking)) return null;
+  return (
+    <div className="corr-row">
+      <div className="corr-label">
+        <span className="corr-label-main">
+          <Users size={13} />
+          {w.sessionActivity}
+        </span>
+        <small>
+          {w.activityPeak} {quantity(peak)}
+        </small>
+      </div>
+      <div className="corr-track corr-sessions">
+        {observations.map((sample, index) => {
+          const { ms, point } = sample;
+          const count = Math.max(
+            point.active_sessions,
+            point.blocked_sessions,
+            point.waiting_on_lock_sessions,
+          );
+          if (!count && !hasBlocking(sample)) return null;
+          return (
+            <i
+              key={index}
+              className={hasBlocking(sample) ? "blocked" : ""}
+              style={{ left: percent(position(range, ms)), height: percent(count / Math.max(peak, 1)) }}
+            />
+          );
+        })}
+        {cursor}
+      </div>
+    </div>
+  );
+}
+
+function Curves({ lanes, range }: { lanes: Lanes; range: Period }) {
+  const x = (ms: number) => 1000 * position(range, ms);
+  const y = (value: number) => 52 - (value / lanes.ceiling) * 48;
+  return (
+    <svg viewBox="0 0 1000 56" preserveAspectRatio="none" className="corr-svg" aria-hidden="true">
+      <line x1="0" x2="1000" y1="28" y2="28" className="lane-mid-line" />
+      {lanes.series.map(({ tone, stats }) => (
+        <g key={tone} className={"series-" + tone}>
+          {stats.runs.map((run, index) =>
+            run.length === 1 ? (
+              <circle key={index} cx={x(run[0].ms)} cy={y(run[0].value)} r="2" />
+            ) : (
+              <polyline
+                key={index}
+                points={run.map((point) => x(point.ms) + "," + y(point.value)).join(" ")}
+                fill="none"
+                vectorEffect="non-scaling-stroke"
+              />
+            ),
+          )}
+        </g>
+      ))}
+    </svg>
+  );
+}
+
+function CumulativeTime({
+  buckets,
+  range,
+  title,
+  cursor,
+}: {
+  buckets: Bucket[];
+  range: Period;
+  title: string;
+  cursor: ReactNode;
+}) {
+  if (!buckets.length) return null;
+  const peak = buckets.reduce((max, bucket) => Math.max(max, bucket.ms), 0);
+  return (
+    <div className="corr-row">
+      <div className="corr-label">
+        <span className="corr-label-main">
+          <Activity size={13} />
+          {title}
+        </span>
+        <small>0 – {quantity(peak)} ms</small>
+      </div>
+      <div className="corr-track corr-track-bars">
+        {buckets.map((bucket, index) => (
+          <div
+            key={index}
+            className="corr-bar-col"
+            style={{
+              left: percent(position(range, bucket.from)),
+              width: percent(duration(bucket) / duration(range)),
+              height: percent(bucket.ms / peak),
+            }}
+            title={
+              stampMs(bucket.from) + " – " + stampMs(bucket.until) + " · " + quantity(bucket.ms) + " ms"
+            }
+          >
+            {bucket.segments.map((seg, i) => (
+              <span key={i} className={"corr-seg seg-" + seg.tone} style={{ flex: seg.ms }} />
+            ))}
+          </div>
+        ))}
+        {cursor}
+      </div>
+    </div>
+  );
+}
+
+type Hover = { ratio: number; width: number; offset: number };
+
+function HoverDetails({
+  lanes,
+  events,
+  hover,
   range,
 }: {
-  windowReport: WarehouseWindowReport | null;
-  incidentReport: IncidentReadReport | null;
-  range: ArchiveRange;
+  lanes: Lanes;
+  events: TimelineEvent[];
+  hover: Hover;
+  range: Period;
 }) {
-  const uid = useId().replace(/:/g, "");
-  const [collapsed, setCollapsed] = useState(false);
-  const [hoverRatio, setHoverRatio] = useState<number | null>(null);
-  const [dragRange, setDragRange] = useState<[number, number] | null>(null);
-  const dragStartRef = useRef<number | null>(null);
-  const trackWrapRef = useRef<HTMLDivElement>(null);
-  const [trackWidth, setTrackWidth] = useState(920);
-
-  useEffect(() => {
-    const el = trackWrapRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const measure = () => {
-      const firstTrack = el.querySelector(".corr-track");
-      if (firstTrack) {
-        const w = Math.round(firstTrack.getBoundingClientRect().width);
-        if (w > 120) setTrackWidth(w);
-      }
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [collapsed]);
-
-  const startMs = Date.parse(range.from);
-  const endMs = Date.parse(range.until);
-  const spanMs = Math.max(endMs - startMs, 1);
-
-  const resourceSeries = useMemo(() => {
-    const raw =
-      windowReport?.telemetry?.resources.flatMap((cap) => cap.samples) ?? [];
-    return raw
-      .map((s) => ({
-        ms: Date.parse(s.at),
-        at: s.at,
-        cpu: s.cpu_pct,
-        mem: s.memory_pct,
-        io: s.data_io_pct,
-        workers: s.workers_pct,
-      }))
-      .filter((s) => Number.isFinite(s.ms) && s.ms >= startMs && s.ms <= endMs)
-      .sort((a, b) => a.ms - b.ms);
-  }, [windowReport, startMs, endMs]);
-
-  const waitBars = useMemo(() => {
-    const intervals = windowReport?.telemetry?.wait_intervals ?? [];
-    return intervals
-      .map((iv) => {
-        const from = Math.max(startMs, Date.parse(iv.from));
-        const until = Math.min(endMs, Date.parse(iv.until));
-        const segments = iv.waits
-          .filter((w) => w.wait_ms > 0)
-          .map((w) => ({
-            category: w.category,
-            tone: waitTone(w.category),
-            ms: w.wait_ms,
-          }));
-        const total = segments.reduce((sum, w) => sum + w.ms, 0);
-        const dominant = segments[0]?.category ?? "Other";
-        return { from, until, total, dominant, segments };
-      })
-      .filter((b) => b.until > b.from && b.total > 0);
-  }, [windowReport, startMs, endMs]);
-
-  const workloadBuckets = useMemo(() => {
-    const section =
-      windowReport?.workload.kind === "evaluated"
-        ? windowReport.workload.analysis.sections[0]
-        : undefined;
-    const tl = section?.analysis.workload?.timeline;
-    if (!tl) return [];
-    return tl.starts
-      .map((start, idx) => {
-        const end = tl.starts[idx + 1] ?? tl.end;
-        return {
-          from: Math.max(startMs, Date.parse(start)),
-          until: Math.min(endMs, Date.parse(end)),
-          timeMs: tl.time_ms[idx] ?? 0,
-        };
-      })
-      .filter((b) => b.until > b.from && Number.isFinite(b.timeMs));
-  }, [windowReport, startMs, endMs]);
-
-  const events = useMemo(() => {
-    const list: {
-      id: string;
-      kind: "incident" | "deadlock" | "change";
-      from: number;
-      until: number;
-      label: string;
-    }[] = [];
-    const incidents =
-      incidentReport?.incidents ?? windowReport?.incidents.incidents ?? [];
-    for (const inc of incidents) {
-      const f = Math.max(startMs, Date.parse(inc.entry.first_seen_at));
-      const u = Math.min(endMs, Date.parse(inc.entry.last_seen_at));
-      if (Number.isFinite(f) && Number.isFinite(u) && u >= f) {
-        list.push({
-          id: "inc:" + inc.entry.revision_id,
-          kind: "incident",
-          from: f,
-          until: Math.max(u, f + spanMs * 0.025),
-          label: inc.entry.title,
-        });
-      }
-    }
-    for (const dl of windowReport?.telemetry?.deadlocks ?? []) {
-      const at = dl.at ? Date.parse(dl.at) : NaN;
-      if (Number.isFinite(at) && at >= startMs && at <= endMs) {
-        list.push({
-          id: "dl:" + dl.id,
-          kind: "deadlock",
-          from: at,
-          until: at,
-          label: dl.headline || `Deadlock (${dl.pattern})`,
-        });
-      }
-    }
-    for (const pub of windowReport?.published ?? []) {
-      for (const ch of pub.changes) {
-        const at = Date.parse(ch.change.change.at);
-        if (Number.isFinite(at) && at >= startMs && at <= endMs) {
-          list.push({
-            id: "ch:" + ch.change.change.at + ch.change.change.title.text,
-            kind: "change",
-            from: at,
-            until: at,
-            label: ch.change.change.title.text,
-          });
-        }
-      }
-    }
-    return list;
-  }, [incidentReport, windowReport, startMs, endMs, spanMs]);
-
-  const hasAny =
-    resourceSeries.length > 1 ||
-    waitBars.length > 0 ||
-    workloadBuckets.length > 0;
-
-  if (!hasAny) return null;
-
-  const focusMs =
-    hoverRatio !== null ? startMs + hoverRatio * spanMs : null;
-
-  const nearestRes =
-    focusMs !== null && resourceSeries.length
-      ? resourceSeries.reduce((best, cur) =>
-          Math.abs(cur.ms - focusMs) < Math.abs(best.ms - focusMs)
-            ? cur
-            : best,
-        )
-      : resourceSeries.length
-        ? resourceSeries.reduce((best, cur) =>
-            (cur.cpu ?? 0) >= (best.cpu ?? 0) ? cur : best,
-          )
-        : undefined;
-
-  const activeBar =
-    focusMs !== null
-      ? waitBars.find((b) => focusMs >= b.from && focusMs <= b.until)
-      : waitBars.length
-        ? waitBars.reduce((best, cur) => (cur.total > best.total ? cur : best))
-        : undefined;
-
-  const hoveredEvent =
-    focusMs !== null
-      ? events.find(
-          (ev) =>
-            focusMs >= ev.from - spanMs * 0.025 &&
-            focusMs <= ev.until + spanMs * 0.025,
-        )
-      : undefined;
-
-  const chartH = 56;
-  const padY = 5;
-  const xForMs = (ms: number) =>
-    Math.max(0, Math.min(trackWidth, ((ms - startMs) / spanMs) * trackWidth));
-  const yForPct = (val: number) =>
-    chartH -
-    padY -
-    (Math.max(0, Math.min(100, val)) / 100) * (chartH - padY * 2);
-
-  const buildCurve = (
-    pick: (pt: (typeof resourceSeries)[number]) => number | null,
-  ) => {
-    const valid = resourceSeries.filter(
-      (pt) => pick(pt) !== null && Number.isFinite(pick(pt)),
+  const ms = range.from + hover.ratio * duration(range);
+  const tolerance = (duration(range) * SAMPLE_HIT_PX) / hover.width;
+  const containing = (interval: Period) => interval.from <= ms && ms < interval.until;
+  const wait = lanes.waits.find(containing);
+  const execution = lanes.execution.find(containing);
+  const matching = events.filter((item) => Math.abs(item.at - ms) <= tolerance || containing(item));
+  const activity = lanes.activity.reduce<(typeof lanes.activity)[number] | null>((best, sample) => {
+    const distance = Math.abs(sample.ms - ms);
+    return distance <= tolerance && (!best || distance < Math.abs(best.ms - ms)) ? sample : best;
+  }, null);
+  const nearest = lanes.samples.reduce<(typeof lanes.samples)[number] | null>((best, sample) => {
+    const distance = Math.abs(Date.parse(sample.at) - ms);
+    if (distance > tolerance || (best && Math.abs(Date.parse(best.at) - ms) < distance)) return best;
+    return sample;
+  }, null);
+  const values =
+    nearest &&
+    [
+      ["CPU", nearest.cpu_pct],
+      ["MEM", nearest.memory_pct],
+      ["I/O", nearest.data_io_pct],
+    ].flatMap(([label, value]) =>
+      typeof value === "number" && Number.isFinite(value) ? [label + " " + resourcePercent(value)] : [],
     );
-    if (valid.length < 2) return null;
-    const coords = valid.map((pt) => ({
-      x: xForMs(pt.ms),
-      y: yForPct(pick(pt)!),
-    }));
-    const line = coords
-      .map(
-        (c, idx) =>
-          `${idx === 0 ? "M" : "L"} ${c.x.toFixed(1)},${c.y.toFixed(1)}`,
-      )
-      .join(" ");
-    const area = `${line} L ${coords[coords.length - 1]!.x.toFixed(1)},${chartH} L ${coords[0]!.x.toFixed(1)},${chartH} Z`;
-    return { line, area };
-  };
-
-  const cpuCurve = buildCurve((p) => p.cpu);
-  const memCurve = buildCurve((p) => p.mem);
-  const ioCurve = buildCurve((p) => p.io);
-
-  const maxLoad = Math.max(
-    1,
-    ...waitBars.map((b) => b.total),
-    ...workloadBuckets.map((b) => b.timeMs),
-  );
-
-  const gridRatios = [0, 0.25, 0.5, 0.75, 1];
-
-  const zoomCenter = focusMs ?? startMs + spanMs / 2;
-  const quarterSpan = Math.max(60_000, Math.round(spanMs * 0.25));
-  const zoomHref = rangeUrl({
-    from: new Date(Math.max(startMs, zoomCenter - quarterSpan)).toISOString(),
-    until: new Date(Math.min(endMs, zoomCenter + quarterSpan)).toISOString(),
-    recorded_before: range.recorded_before,
-  });
-
-  const ratioFromClientX = (clientX: number, container: HTMLElement) => {
-    const track = container.querySelector(".corr-track");
-    if (!track) return null;
-    const rect = track.getBoundingClientRect();
-    if (rect.width <= 0) return null;
-    const r = (clientX - rect.left) / rect.width;
-    return Math.max(0, Math.min(1, r));
-  };
-
   return (
-    <section
-      className="panel corr-strip"
-      aria-label="Synchronized window telemetry"
-    >
+    <div className="corr-floating-tooltip panel" style={{ left: hover.offset }}>
+      <strong>{nearest && values?.length ? stamp(nearest.at) : stampMs(ms)}</strong>
+      {values && (
+        <div className="corr-tooltip-metrics">
+          {values.map((text) => (
+            <span key={text}>{text}</span>
+          ))}
+        </div>
+      )}
+      {wait && (
+        <div>
+          {w.timelineWait} {quantity(wait.ms)} ms
+        </div>
+      )}
+      {execution && (
+        <div>
+          {w.timelineExecution} {quantity(execution.ms)} ms
+        </div>
+      )}
+      {activity &&
+        (activity.complete || activity.point.active_sessions > 0 || hasBlocking(activity)) && (
+          <div className="corr-tooltip-session">
+            <small>{stampMs(activity.ms)}</small>
+            {(activity.complete || activity.point.active_sessions > 0) && (
+              <span>
+                {w.activityActive} {activity.point.active_sessions}
+              </span>
+            )}
+            {(activity.complete || activity.point.blocked_sessions > 0) && (
+              <span>
+                {w.activityBlocked} {activity.point.blocked_sessions}
+              </span>
+            )}
+            {activity.point.waiting_on_lock_sessions > 0 && (
+              <span>
+                {w.activityLockWait} {activity.point.waiting_on_lock_sessions}
+              </span>
+            )}
+          </div>
+        )}
+      {matching.slice(0, 3).map((event) => (
+        <div key={event.id} className="corr-tooltip-event">
+          {event.label}
+          <small>{eventTime(event)}</small>
+        </div>
+      ))}
+      {matching.length > 3 && <small>+{matching.length - 3}</small>}
+    </div>
+  );
+}
+
+function focusAt(clientX: number, container: HTMLElement): Hover | null {
+  const rect = container.querySelector(".corr-track")?.getBoundingClientRect();
+  if (!rect || rect.width <= 0 || clientX < rect.left || clientX > rect.right) return null;
+  const bounds = container.getBoundingClientRect();
+  const margin = Math.min(163, bounds.width / 2);
+  return {
+    ratio: (clientX - rect.left) / rect.width,
+    width: rect.width,
+    offset: Math.min(bounds.width - margin, Math.max(margin, clientX - bounds.left)),
+  };
+}
+
+export function MissionTimeline(props: TimelineProps) {
+  const { range, windowReport } = props;
+  const [collapsed, setCollapsed] = useState(false);
+  const [hover, setHover] = useState<Hover | null>(null);
+  const [brush, setBrush] = useState<Brush | null>(null);
+  const start = useRef<number | null>(null);
+  const bounds = { from: Date.parse(range.from), until: Date.parse(range.until) };
+  const span = duration(bounds);
+  const lanes = useMemo(
+    () => telemetryLanes(windowReport, range),
+    [windowReport, range.from, range.until],
+  );
+  const events = useMemo(
+    () => timelineEvents(props, bounds),
+    [
+      props.advisors,
+      props.incidentReport,
+      props.publishedDeadlocks,
+      windowReport,
+      bounds.from,
+      bounds.until,
+    ],
+  );
+  const tracks = [lanes.series, lanes.waits, lanes.execution, events].filter((lane) => lane.length);
+  const hasActivity = lanes.activity.some(
+    (sample) => sample.point.active_sessions > 0 || hasBlocking(sample),
+  );
+  if (!Number.isFinite(span) || span <= 0 || (!tracks.length && !hasActivity)) return null;
+  const zoom = (from: number, until: number) =>
+    rangeUrl({
+      from: new Date(bounds.from + from * span).toISOString(),
+      until: new Date(bounds.from + until * span).toISOString(),
+      recorded_before: range.recorded_before,
+    });
+  const reset = () => {
+    start.current = null;
+    setHover(null);
+    setBrush(null);
+  };
+  const cursor = (
+    <>
+      {GRID.map((ratio) => (
+        <i key={ratio} className="corr-gridline" style={{ left: ratio + "%" }} />
+      ))}
+      {brush && (
+        <span
+          className="corr-brush"
+          style={{ left: percent(brush[0]), width: percent(brush[1] - brush[0]) }}
+        />
+      )}
+      {hover && <span className="corr-cursor" style={{ left: percent(hover.ratio) }} />}
+    </>
+  );
+  return (
+    <section className="panel corr-strip" aria-label={w.timelineSignals}>
       <header className="corr-head">
         <div className="corr-title">
           <Layers size={15} />
-          <strong>Telemetry correlation</strong>
-          <span className="corr-span-badge">{formatSpan(spanMs)}</span>
-          <small>
-            {shortTime(range.from)} – {shortTime(range.until)}
-          </small>
+          <strong>{w.timelineTitle}</strong>
         </div>
-
         <div className="corr-readout">
-          {nearestRes && (
+          {lanes.series.length > 0 && (
             <span className="mission-metrics">
-              <span className="legend-dot dot-cpu">
-                CPU <b>{pct(nearestRes.cpu)}</b>
-              </span>
-              <span className="legend-dot dot-mem">
-                MEM <b>{pct(nearestRes.mem)}</b>
-              </span>
-              {nearestRes.io !== null && (
-                <span className="legend-dot dot-io">
-                  I/O <b>{pct(nearestRes.io)}</b>
+              <small>{w.activityPeak}</small>
+              {lanes.series.map(({ label, tone, stats }) => (
+                <span key={tone} className={"legend-dot dot-" + tone}>
+                  {label} <b>{resourcePercent(stats.peak)}</b>
                 </span>
-              )}
+              ))}
             </span>
           )}
-          {activeBar && (
-            <span className={`wait-pill wait-${waitTone(activeBar.dominant)}`}>
-              {activeBar.dominant} · {quantity(Math.round(activeBar.total))} ms
-            </span>
-          )}
-          {spanMs > 5 * 60_000 && (
-            <a
-              className="chip corr-zoom-chip"
-              href={zoomHref}
-              onClick={spaClick}
-            >
+          {span >= MIN_ZOOM_MS * 2 && (
+            <a className="chip corr-zoom-chip" href={zoom(0.25, 0.75)} onClick={spaClick}>
               <ZoomIn size={12} />
-              Zoom 2×
+              {w.timelineZoom}
             </a>
           )}
           <button
             type="button"
             className="icon-button"
             aria-expanded={!collapsed}
-            aria-label={
-              collapsed ? "Expand telemetry strip" : "Collapse telemetry strip"
-            }
-            onClick={() => setCollapsed((v) => !v)}
+            aria-label={collapsed ? w.timelineExpand : w.timelineCollapse}
+            onClick={() => {
+              reset();
+              setCollapsed(!collapsed);
+            }}
           >
             {collapsed ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
           </button>
         </div>
       </header>
-
       {!collapsed && (
         <div
-          ref={trackWrapRef}
           className="corr-body"
           onPointerMove={(e) => {
-            const r = ratioFromClientX(e.clientX, e.currentTarget);
-            setHoverRatio(r);
-            if (dragStartRef.current !== null && r !== null) {
-              setDragRange([
-                Math.min(dragStartRef.current, r),
-                Math.max(dragStartRef.current, r),
-              ]);
+            const point = focusAt(e.clientX, e.currentTarget);
+            setHover(point);
+            if (start.current !== null && point) {
+              setBrush([Math.min(start.current, point.ratio), Math.max(start.current, point.ratio)]);
             }
           }}
           onPointerDown={(e) => {
-            if (e.button !== 0) return;
-            const r = ratioFromClientX(e.clientX, e.currentTarget);
-            if (r !== null) {
-              dragStartRef.current = r;
-              setDragRange(null);
-            }
+            if (e.button !== 0 || !(e.target as Element).closest(".corr-track")) return;
+            start.current = focusAt(e.clientX, e.currentTarget)?.ratio ?? null;
           }}
-          onPointerUp={() => {
-            if (dragRange && dragRange[1] - dragRange[0] > 0.03) {
-              const f = new Date(startMs + dragRange[0] * spanMs).toISOString();
-              const u = new Date(startMs + dragRange[1] * spanMs).toISOString();
-              dragStartRef.current = null;
-              setDragRange(null);
+          onPointerUp={(e) => {
+            const point = focusAt(e.clientX, e.currentTarget);
+            if (
+              start.current !== null &&
+              point &&
+              Math.abs(point.ratio - start.current) * point.width >= MIN_DRAG_PX
+            ) {
               navigate(
-                rangeUrl({
-                  from: f,
-                  until: u,
-                  recorded_before: range.recorded_before,
-                }),
+                zoom(Math.min(start.current, point.ratio), Math.max(start.current, point.ratio)),
                 { preserveScroll: true },
               );
-              return;
             }
-            dragStartRef.current = null;
-            setDragRange(null);
+            reset();
           }}
-          onPointerLeave={() => {
-            setHoverRatio(null);
-            dragStartRef.current = null;
-            setDragRange(null);
-          }}
+          onPointerCancel={reset}
+          onPointerLeave={reset}
         >
-          {/* Floating non-layout-shifting hover tooltip */}
-          {hoverRatio !== null && focusMs !== null && (
-            <div
-              className="corr-floating-tooltip panel"
-              style={{
-                left: `calc(140px + ${Math.min(0.76, Math.max(0.04, hoverRatio)) * 100}% * 0.84)`,
-              }}
-            >
-              <strong>{stamp(new Date(focusMs).toISOString())}</strong>
-              <div className="corr-tooltip-metrics">
-                {nearestRes && (
-                  <>
-                    <span>CPU {pct(nearestRes.cpu)}</span>
-                    <span>MEM {pct(nearestRes.mem)}</span>
-                    {nearestRes.io !== null && <span>I/O {pct(nearestRes.io)}</span>}
-                  </>
-                )}
-                {activeBar && (
-                  <span>
-                    {activeBar.dominant}: {quantity(Math.round(activeBar.total))} ms
-                  </span>
-                )}
-              </div>
-              {hoveredEvent && (
-                <div className="corr-tooltip-event">
-                  <span className={`corr-ticker-dot kind-${hoveredEvent.kind}`} />
-                  <span>{hoveredEvent.label}</span>
-                </div>
-              )}
-            </div>
+          {hover && !brush && (
+            <HoverDetails lanes={lanes} events={events} hover={hover} range={bounds} />
           )}
-
-          {(waitBars.length > 0 || workloadBuckets.length > 0) && (
-            <div className="corr-row">
-              <div className="corr-label">
-                <span className="corr-label-main">
-                  <Activity size={13} />
-                  Load &amp; waits
-                </span>
-                <small>{quantity(Math.round(maxLoad))} ms pk</small>
-              </div>
-              <div className="corr-track corr-track-bars">
-                {gridRatios.slice(1, -1).map((g) => (
-                  <i
-                    key={g}
-                    className="corr-gridline"
-                    style={{ left: `${g * 100}%` }}
-                  />
-                ))}
-                {waitBars.length > 0
-                  ? waitBars.map((bar, idx) => {
-                      const left = ((bar.from - startMs) / spanMs) * 100;
-                      const rawW = ((bar.until - bar.from) / spanMs) * 100;
-                      const h = Math.max(10, (bar.total / maxLoad) * 92);
-                      return (
-                        <div
-                          key={idx}
-                          className="corr-bar-col"
-                          style={{
-                            left: `${left}%`,
-                            width: `${Math.max(0.8, rawW)}%`,
-                            height: `${h}%`,
-                          }}
-                        >
-                          {bar.segments.map((seg, sIdx) => (
-                            <span
-                              key={sIdx}
-                              className={`corr-seg seg-${seg.tone}`}
-                              style={{ flex: seg.ms }}
-                            />
-                          ))}
-                        </div>
-                      );
-                    })
-                  : workloadBuckets.map((b, idx) => {
-                      const left = ((b.from - startMs) / spanMs) * 100;
-                      const rawW = ((b.until - b.from) / spanMs) * 100;
-                      const h = Math.max(8, (b.timeMs / maxLoad) * 92);
-                      return (
-                        <div
-                          key={idx}
-                          className="corr-bar-col"
-                          style={{
-                            left: `${left}%`,
-                            width: `${Math.max(0.8, rawW)}%`,
-                            height: `${h}%`,
-                          }}
-                        >
-                          <span className="corr-seg seg-cpu" style={{ flex: 1 }} />
-                        </div>
-                      );
-                    })}
-                {dragRange && (
-                  <span
-                    className="corr-brush"
-                    style={{
-                      left: `${dragRange[0] * 100}%`,
-                      width: `${(dragRange[1] - dragRange[0]) * 100}%`,
-                    }}
-                  />
-                )}
-                {hoverRatio !== null && (
-                  <span
-                    className="corr-cursor"
-                    style={{ left: `${hoverRatio * 100}%` }}
-                  />
-                )}
-              </div>
-            </div>
-          )}
-
-          {resourceSeries.length > 1 && (
+          <CumulativeTime buckets={lanes.waits} title={w.timelineWait} range={bounds} cursor={cursor} />
+          <CumulativeTime
+            buckets={lanes.execution}
+            title={w.timelineExecution}
+            range={bounds}
+            cursor={cursor}
+          />
+          {lanes.series.length > 0 && (
             <div className="corr-row">
               <div className="corr-label">
                 <span className="corr-label-main">
                   <Cpu size={13} />
-                  CPU &amp; memory
+                  {w.timelineUsage}
                 </span>
-                <small>0 – 100%</small>
+                <small>0 – {resourcePercent(lanes.ceiling)}</small>
               </div>
               <div className="corr-track corr-track-curves">
-                {gridRatios.slice(1, -1).map((g) => (
-                  <i
-                    key={g}
-                    className="corr-gridline"
-                    style={{ left: `${g * 100}%` }}
-                  />
-                ))}
-                <svg
-                  viewBox={`0 0 ${trackWidth} ${chartH}`}
-                  preserveAspectRatio="none"
-                  className="corr-svg"
-                  aria-hidden="true"
-                >
-                  <defs>
-                    <linearGradient
-                      id={`cpuGrad-${uid}`}
-                      x1="0"
-                      y1="0"
-                      x2="0"
-                      y2="1"
-                    >
-                      <stop
-                        offset="0%"
-                        stopColor="var(--series-cpu)"
-                        stopOpacity="0.28"
-                      />
-                      <stop
-                        offset="100%"
-                        stopColor="var(--series-cpu)"
-                        stopOpacity="0.01"
-                      />
-                    </linearGradient>
-                    <linearGradient
-                      id={`memGrad-${uid}`}
-                      x1="0"
-                      y1="0"
-                      x2="0"
-                      y2="1"
-                    >
-                      <stop
-                        offset="0%"
-                        stopColor="var(--series-mem)"
-                        stopOpacity="0.2"
-                      />
-                      <stop
-                        offset="100%"
-                        stopColor="var(--series-mem)"
-                        stopOpacity="0.01"
-                      />
-                    </linearGradient>
-                  </defs>
-                  <line
-                    x1="0"
-                    y1={yForPct(85)}
-                    x2={trackWidth}
-                    y2={yForPct(85)}
-                    className="lane-limit-line"
-                  />
-                  <line
-                    x1="0"
-                    y1={yForPct(50)}
-                    x2={trackWidth}
-                    y2={yForPct(50)}
-                    className="lane-mid-line"
-                  />
-                  {memCurve && (
-                    <>
-                      <path d={memCurve.area} fill={`url(#memGrad-${uid})`} />
-                      <path d={memCurve.line} fill="none" className="series-mem" />
-                    </>
-                  )}
-                  {ioCurve && (
-                    <path d={ioCurve.line} fill="none" className="series-io" />
-                  )}
-                  {cpuCurve && (
-                    <>
-                      <path d={cpuCurve.area} fill={`url(#cpuGrad-${uid})`} />
-                      <path d={cpuCurve.line} fill="none" className="series-cpu" />
-                    </>
-                  )}
-                </svg>
-                {dragRange && (
-                  <span
-                    className="corr-brush"
-                    style={{
-                      left: `${dragRange[0] * 100}%`,
-                      width: `${(dragRange[1] - dragRange[0]) * 100}%`,
-                    }}
-                  />
-                )}
-                {hoverRatio !== null && (
-                  <span
-                    className="corr-cursor"
-                    style={{ left: `${hoverRatio * 100}%` }}
-                  />
-                )}
+                <Curves lanes={lanes} range={bounds} />
+                {cursor}
               </div>
             </div>
           )}
-
-          {/* Fixed-height Events rail: NEVER mounts/unmounts on mouse move! */}
-          <div className="corr-row">
-            <div className="corr-label">
-              <span className="corr-label-main">
-                <ShieldAlert size={13} />
-                Events
-              </span>
-              <small>{events.length} in window</small>
-            </div>
-            <div className="corr-track corr-track-events">
-              <span className="corr-event-rail" />
-              {events.map((ev) => {
-                const safeLeft = 2 + ((ev.from - startMs) / spanMs) * 96;
-                const safeWidth = Math.max(
-                  1.4,
-                  ((ev.until - ev.from) / spanMs) * 96,
-                );
-                return ev.kind === "incident" ? (
-                  <button
-                    type="button"
-                    key={ev.id}
-                    className="corr-incident-span"
-                    style={{
-                      left: `${safeLeft}%`,
-                      width: `${Math.min(98 - safeLeft, safeWidth)}%`,
-                    }}
-                    title={`${ev.label} — click to jump to triage`}
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={() => {
-                      const el = document.querySelector("article.case");
-                      if (el) el.scrollIntoView({ behavior: "smooth", block: "nearest" });
-                      else navigate(sectionUrl("incident"));
-                    }}
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    key={ev.id}
-                    className={`corr-event-diamond kind-${ev.kind}`}
-                    style={{ left: `${safeLeft}%` }}
-                    title={`${ev.label} — click to inspect`}
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={() =>
-                      navigate(
-                        ev.kind === "deadlock"
-                          ? sectionUrl("resources")
-                          : sectionUrl("schema"),
-                      )
-                    }
-                  />
-                );
-              })}
-              {events.length === 0 && (
-                <span className="corr-no-events-label">
-                  No incidents or DDL/setting changes in window
-                </span>
-              )}
-              {hoverRatio !== null && (
-                <span
-                  className="corr-cursor"
-                  style={{ left: `${hoverRatio * 100}%` }}
-                />
-              )}
-            </div>
-          </div>
-
+          <ActivityLane observations={lanes.activity} range={bounds} cursor={cursor} />
+          {events.length > 0 && (
+            <TimelineMarkers events={events} range={bounds} selection={range} cursor={cursor} />
+          )}
           <div className="corr-axis-row">
-            <span className="corr-axis-hint">Drag across strip to zoom</span>
+            <span className="corr-axis-hint">{w.timelineDrag}</span>
             <div className="corr-axis-ticks">
-              {gridRatios.map((g) => (
-                <span key={g}>
-                  {shortTime(new Date(startMs + g * spanMs).toISOString())}
-                </span>
-              ))}
+              <AxisTimes from={range.from} until={range.until} />
+              {span >= 5 * MIN_ZOOM_MS &&
+                GRID.map((tick) => {
+                  const at = new Date(bounds.from + (span * tick) / 100).toISOString();
+                  return (
+                    <span key={tick} style={{ left: tick + "%" }} title={stamp(at)}>
+                      {shortTime(at)}
+                    </span>
+                  );
+                })}
             </div>
           </div>
         </div>

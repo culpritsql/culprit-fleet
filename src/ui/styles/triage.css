@@ -1,0 +1,246 @@
+/* Live status */
+.error-boundary-card {
+  padding: 28px 24px;
+  margin: 20px 0;
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  border-left: 4px solid var(--danger);
+}
+
+.error-boundary-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--danger-bg);
+  color: var(--danger);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.error-boundary-card h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.error-boundary-card p {
+  margin: 0;
+  color: var(--subtle);
+  font-size: 13.5px;
+}
+
+@keyframes culpritPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.84);
+  }
+}
+
+.live-pill[data-live="true"] {
+  border-color: color-mix(in srgb, var(--green) 42%, var(--line));
+  background: color-mix(in srgb, var(--soft) 55%, var(--panel));
+}
+
+.live-pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 22%, transparent);
+  animation: culpritPulse 2s ease-in-out infinite;
+}
+
+/* Triage feed */
+.triage-feed {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+}
+
+.triage-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.3fr) minmax(290px, 2.35fr) 156px auto;
+  align-items: center;
+  gap: 18px;
+  padding: 14px 20px 14px 22px;
+  border-bottom: 1px solid var(--line);
+  text-decoration: none;
+  color: var(--ink);
+  background: var(--panel);
+  position: relative;
+  transition:
+    background 130ms ease,
+    box-shadow 130ms ease;
+}
+
+.triage-row:last-child {
+  border-bottom: 0;
+}
+
+.triage-row.triage-critical {
+  box-shadow: inset 3.5px 0 0 var(--danger);
+}
+
+.triage-row.triage-warning {
+  box-shadow: inset 3.5px 0 0 #f59e0b;
+}
+
+.triage-row.triage-stale {
+  box-shadow: inset 3.5px 0 0 var(--line-strong);
+}
+
+.triage-row:hover {
+  background: color-mix(in srgb, var(--muted) 55%, var(--panel));
+}
+
+.triage-target {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.triage-target-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.triage-db-name {
+  font-size: 14.5px;
+  font-weight: 660;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+.triage-target-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--subtle);
+}
+
+.triage-target-meta i {
+  font-style: normal;
+  opacity: 0.55;
+}
+
+.triage-diagnosis {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.triage-headline {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 540;
+  line-height: 1.4;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.triage-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.triage-sub-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 560;
+  background: var(--muted);
+  border: 1px solid var(--line);
+  color: var(--subtle);
+}
+
+.triage-telemetry {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.triage-telemetry.is-stale {
+  opacity: 0.48;
+}
+
+.triage-action {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.triage-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 114px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+  transition:
+    background 130ms ease,
+    border-color 130ms ease,
+    color 130ms ease;
+}
+
+.triage-cta svg {
+  color: var(--subtle);
+  transition:
+    transform 130ms ease,
+    color 130ms ease;
+}
+
+.triage-row:hover .triage-cta {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  color: var(--accent);
+}
+
+.triage-row:hover .triage-cta svg {
+  color: var(--accent);
+  transform: translateX(2px);
+}
+
+@media (max-width: 960px) {
+  .triage-row {
+    grid-template-columns: 1fr auto;
+    gap: 10px 14px;
+  }
+  .triage-diagnosis {
+    grid-column: 1 / -1;
+    order: 3;
+  }
+  .triage-telemetry {
+    display: none;
+  }
+}
+
+.scale-units-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 6px 0 14px;
+}

@@ -1,0 +1,106 @@
+.triage-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.triage-stack > * {
+  margin-block: 0;
+}
+.triage-overview {
+  padding: 0;
+  overflow: hidden;
+}
+.triage-overview .triage-result {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr);
+  padding: 22px 20px;
+  gap: 14px;
+}
+.triage-result h2 {
+  font-size: 17px;
+  letter-spacing: -0.015em;
+  margin: 0 0 5px;
+}
+.triage-result span,
+.triage-links span,
+.triage-readings dt {
+  color: var(--subtle);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.triage-checked {
+  color: var(--green);
+}
+.triage-limited {
+  color: var(--warn);
+}
+.triage-readings {
+  display: flex;
+  gap: 26px;
+  margin: 0;
+  padding: 0 20px 20px 56px;
+  flex-wrap: wrap;
+}
+.triage-readings dd {
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  margin: 4px 0 0;
+  font-weight: 600;
+}
+.triage-links {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 26%, var(--panel));
+}
+.triage-links a {
+  font-size: 14px;
+  padding: 20px;
+  gap: 6px 12px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  text-decoration: none;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.triage-links a + a {
+  border-left: 1px solid var(--line);
+}
+.triage-links svg {
+  color: var(--subtle);
+}
+.triage-links a > svg:first-child {
+  color: var(--accent);
+}
+.triage-links a:is(:hover, :focus-visible) {
+  background: var(--accent-soft);
+  color: var(--accent);
+  outline-offset: -3px;
+}
+.triage-links span {
+  grid-column: 2 / -1;
+}
+@media (max-width: 760px) {
+  .triage-overview .triage-result {
+    padding: 16px;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
+  }
+  .triage-links {
+    grid-template-columns: 1fr;
+  }
+  .triage-links a {
+    padding: 14px 16px;
+  }
+  .triage-links a + a {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  .triage-readings {
+    padding: 0 16px 16px;
+    gap: 12px 20px;
+  }
+}

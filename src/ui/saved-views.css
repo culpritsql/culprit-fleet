@@ -1,0 +1,59 @@
+.saved .saved-menu {
+  display: flex;
+  flex-direction: column;
+  max-height: min(60dvh, 500px);
+  overscroll-behavior: contain;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.saved-menu form {
+  flex: none;
+}
+.saved-menu label {
+  flex: 1;
+  min-width: 0;
+}
+.saved-menu form input {
+  min-width: 0;
+}
+.saved-menu [role="alert"] {
+  color: var(--danger);
+}
+.saved-menu :is([role="status"], [role="alert"]) {
+  margin: 12px 0 0;
+}
+.saved-menu .saved-error {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+.saved-menu ul {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.saved-menu li a {
+  flex: 1;
+  min-width: 0;
+  padding: 2px;
+}
+.saved-menu li strong {
+  color: var(--ink);
+}
+.saved-menu li small {
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.saved-menu li .icon-button {
+  flex: none;
+  width: 34px;
+  height: 34px;
+}
+@media (max-width: 580px) {
+  .saved-menu form input {
+    font-size: 16px;
+  }
+  .saved-menu li .icon-button {
+    width: 38px;
+    height: 38px;
+  }
+}

@@ -1,0 +1,286 @@
+/* Workload & Statement Detail */
+.workload {
+  margin-bottom: 20px;
+}
+
+.workload label,
+.population,
+.workload td {
+  font-size: 13px;
+}
+
+.population,
+.comparison {
+  padding: 12px 20px;
+}
+
+.population {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-variant-numeric: tabular-nums;
+  background: var(--muted);
+  color: var(--subtle);
+}
+
+.workload-table {
+  width: 100%;
+  min-width: 780px;
+  table-layout: fixed;
+}
+
+.workload-table .col-stmt {
+  width: 44%;
+}
+
+.workload-table .col-primary-metric {
+  width: 18%;
+}
+
+.workload-table .col-num {
+  width: 9.5%;
+}
+
+.num-col {
+  text-align: right !important;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.workload-table .stmt-cell {
+  white-space: normal;
+  padding-block: 11px;
+}
+
+.statement-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+  padding-left: 34px;
+  flex-wrap: wrap;
+}
+
+.plan-flip-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.workload summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.statement-toggle {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 1px 0;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sql-summary {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12.5px;
+  font-weight: 520;
+  letter-spacing: -0.01em;
+}
+
+.stmt-inspect-cue {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  opacity: 0;
+  transform: translateX(-3px);
+  transition:
+    opacity 130ms ease,
+    transform 130ms ease;
+}
+
+.statement-clickable-row:hover .stmt-inspect-cue,
+.statement-selected-row .stmt-inspect-cue,
+.statement-toggle:focus-visible .stmt-inspect-cue {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.workload .statement-evidence-row > td {
+  max-width: none;
+  background: color-mix(in srgb, var(--muted) 40%, var(--panel));
+  white-space: normal;
+}
+
+.statement-detail {
+  min-width: 0;
+  max-width: none;
+}
+
+.statement-sql-box {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+
+.statement-meta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.captured-plan-details {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 10px 0;
+}
+
+.captured-plan-details > summary {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.section-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.statement-section {
+  margin: 16px 0;
+  white-space: normal;
+}
+
+.statement-section h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+
+.statement-section td,
+.statement-section th {
+  white-space: nowrap;
+}
+
+/* Workload Histogram Brush */
+.history-chart {
+  background: var(--panel);
+  padding: 16px 20px 14px;
+  margin: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+}
+
+.histogram {
+  height: 92px;
+  position: relative;
+  margin: 14px 0 6px;
+  border-bottom: 1px solid var(--line);
+  cursor: crosshair;
+  touch-action: pan-y;
+  background: repeating-linear-gradient(
+    to top,
+    transparent 0,
+    transparent 29px,
+    color-mix(in srgb, var(--line) 60%, transparent) 30px,
+    transparent 31px
+  );
+}
+
+.histogram:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.histogram span {
+  display: block;
+  position: absolute;
+  bottom: 0;
+  border-inline: 1.5px solid var(--panel);
+  background: color-mix(in srgb, var(--accent) 62%, transparent);
+  border-radius: 3px 3px 0 0;
+}
+
+.histogram [data-selected="true"] {
+  background: var(--accent);
+}
+
+.histogram .brush-range {
+  position: absolute;
+  inset-block: 0;
+  pointer-events: none;
+  background: var(--accent-soft);
+  border-inline: 1px dashed var(--accent);
+}
+
+.histogram .unmeasured {
+  background: repeating-linear-gradient(-45deg, transparent 0 4px, var(--line) 5px 6px);
+}
+
+.axis,
+.bucket-detail {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--subtle);
+}
+
+.bucket-detail {
+  align-items: center;
+  margin-top: 10px;
+}
+
+.bucket-detail strong,
+.bucket-detail small {
+  display: block;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-values {
+  margin-top: 10px;
+  font-size: 12px;
+}
+
+.chart-values summary {
+  cursor: pointer;
+  color: var(--subtle);
+}
+
+.chart-values .table-scroll {
+  margin-top: 8px;
+  max-height: 250px;
+}

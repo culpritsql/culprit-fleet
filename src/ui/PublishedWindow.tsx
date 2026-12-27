@@ -1,152 +1,120 @@
-import { captureKey } from "./evidenceIdentity";
+import type { SchemaView } from "./databaseReads";
+import { verifiedPage } from "./publishedPages";
+import { Advisors } from "./Advisors";
+import { VerifiedDetails } from "./PublishedSignals";
+import { EmptyResult, ReadDetails, WindowNotes } from "./ReportState";
 import type { IncidentReadReport } from "./archiveTypes";
-import { useCallback, useMemo, useState } from "react";
-import {
-  CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
-  Flame,
-  GitCommitHorizontal,
-  Layers3,
-  SlidersHorizontal,
-  TableProperties,
-} from "lucide-react";
+import { useMemo, useState } from "react";
+import { ChevronLeft, ChevronRight, Layers3, SlidersHorizontal, TableProperties } from "lucide-react";
 import type { PublishedResourceCursor } from "../../vendor/culprit/app/src/gen/PublishedResourceCursor";
-import type { Category } from "../../vendor/culprit/app/src/gen/Category";
-import type { EventKind } from "../../vendor/culprit/app/src/gen/EventKind";
-import {
-  api,
-  useRead,
-  useReadDefaults,
-  type PublishedResourceSelector,
-  type WarehouseConnectionRef,
-} from "./api";
-import { PublishedAnalysis, type PublishedArea } from "./PublishedAnalysis";
+import { useWindowPage, type InvestigationScope } from "./investigationReads";
+import { PublishedAnalysis } from "./PublishedAnalysis";
+import { nativePublishedPage, type PublishedArea } from "./nativePublished";
 import { SchemaExplorer } from "./SchemaExplorer";
-import { StateMessage, humanizeGap, stamp } from "./shared";
+import { ReadProgress, StateMessage, quantity, stamp } from "./shared";
 import { w } from "./i18n";
 
-const schemaChanges = new Set<EventKind>([
-  "index",
-  "table",
-  "statistics",
-  "code",
-]);
-const schemaFindings = new Set<Category>(["indexes"]);
-const operationalChanges = new Set<EventKind>([
-  "restart",
-  "throttle",
-  "job-execution",
-  "version",
-  "native-event",
-  "setting",
-  "stats-reset",
-]);
-const operationalFindings = new Set<Category>([
-  "maintenance",
-  "posture",
-  "configuration",
-]);
-
-export function PublishedWindow({
-  connection,
-  resource,
-  report,
-  area: initialArea = "changes",
-  showCatalog = false,
-}: {
-  connection: WarehouseConnectionRef;
-  resource: PublishedResourceSelector;
+type WindowProps = InvestigationScope & {
   report: Pick<IncidentReadReport, "from" | "until" | "recorded_before">;
   area?: PublishedArea;
-  showCatalog?: boolean;
+  firstPage?: ReturnType<typeof useWindowPage>;
+};
+
+export function PublishedWindow({
+  schema,
+  ...props
+}: WindowProps & { schema?: { view: SchemaView; select: (next: SchemaView) => void } }) {
+  if (!schema) return <WindowContents {...props} purpose="answers" />;
+  const purpose = schema.view;
+  const catalog = purpose === "schema";
+  return (
+    <div className="published-stack">
+      <div className="switcher schema-sections" role="group" aria-label={w.schema}>
+        <button type="button" aria-pressed={catalog} onClick={() => schema.select("schema")}>
+          <TableProperties size={15} aria-hidden />
+          {w.schemaCatalog}
+        </button>
+        <button type="button" aria-pressed={!catalog} onClick={() => schema.select("answers")}>
+          <Layers3 size={15} aria-hidden />
+          {w.schemaAdvice}
+        </button>
+      </div>
+      <WindowContents key={purpose} {...props} purpose={purpose} />
+    </div>
+  );
+}
+
+function WindowContents({
+  connection,
+  resource,
+  windows,
+  report,
+  area: initialArea = "changes",
+  firstPage,
+  purpose,
+}: WindowProps & {
+  purpose: "schema" | "answers" | "verified-answers";
 }) {
-  const { window_page_rows: pageRows } = useReadDefaults();
+  const showCatalog = purpose === "schema";
+  const inspecting = purpose === "verified-answers";
   const [filterArea, setFilterArea] = useState<PublishedArea>(initialArea);
-  const [cursors, setCursors] = useState<(PublishedResourceCursor | null)[]>([
-    null,
-  ]);
+  // Keep the user's view and filters across a refresh. Only the cursor
+  // belongs to the exact publication cutoff that issued it.
+  const key = JSON.stringify([report.from, report.until, report.recorded_before]);
+  const [pagination, setPagination] = useState<{
+    key: string;
+    cursors: (PublishedResourceCursor | null)[];
+  }>({ key, cursors: [null] });
+  const cursors = key === pagination.key ? pagination.cursors : [null];
   const after = cursors[cursors.length - 1];
-  const load = useCallback(
-    (signal: AbortSignal) =>
-      api.window(
-        connection,
-        {
-          resource,
-          window: { from: report.from, until: report.until },
-          as_of: report.recorded_before,
-          view:
-            showCatalog && after === null
-              ? "compatible-workload"
-              : "published-answers",
-          page_rows: pageRows,
-          after,
-        },
-        signal,
-      ),
-    [
-      connection,
-      resource,
-      report.from,
-      report.until,
-      report.recorded_before,
-      after,
-      pageRows,
-      showCatalog,
-    ],
+  const shared = !after ? firstPage : undefined;
+  const fetched = useWindowPage(
+    shared ? undefined : windows,
+    report,
+    after ? "verified-answers" : purpose,
+    after,
   );
-  const result = useRead(
-    load,
-    `published:${connection.name}:${resource.database}:${showCatalog ? "hub" : initialArea}`,
-  );
-  const page = result.status === "ready" ? result.value : null;
+  const result = shared ?? fetched;
+  const value = result.status === "ready" ? result.value : null;
+  const page = verifiedPage(value);
 
-  const stats = useMemo(() => {
-    let findings = 0;
-    let high = 0;
-    let changes = 0;
-    let schemaCount = 0;
-    let opsCount = 0;
-    let checksEvaluated = 0;
-    for (const analysis of page?.published ?? []) {
-      checksEvaluated += Math.max(
-        analysis.context.description.finding_evaluations.checks.length,
-        analysis.context.description.finding_evaluations.assessment_count,
+  const published = useMemo(
+    () => nativePublishedPage(page?.published ?? [], filterArea),
+    [page?.published, filterArea],
+  );
+
+  if (value && "published_view" in value) {
+    const scope = { connection, resource, windows, report, area: initialArea };
+    if (showCatalog && value.published_view === "schema") {
+      const { schema, limitations } = value.data;
+      return (
+        <div className="published-stack">
+          <SchemaExplorer catalog={schema} />
+          <ReadDetails reasons={limitations} />
+          <VerifiedDetails windows={windows} range={report} view="schema">
+            {(verified) => (
+              <>
+                {verified.telemetry?.schema && <SchemaExplorer catalog={verified.telemetry.schema} />}
+                <WindowNotes data={verified} />
+              </>
+            )}
+          </VerifiedDetails>
+        </div>
       );
-      for (const f of analysis.findings) {
-        const cat = f.finding.finding.category;
-        if (schemaFindings.has(cat)) schemaCount++;
-        if (operationalFindings.has(cat)) opsCount++;
-        if (
-          filterArea === "changes" ||
-          (filterArea === "schema"
-            ? schemaFindings.has(cat)
-            : operationalFindings.has(cat))
-        ) {
-          findings++;
-          if (f.finding.finding.severity === "high") high++;
-        }
-      }
-      for (const c of analysis.changes) {
-        const k = c.change.change.kind;
-        if (schemaChanges.has(k)) schemaCount++;
-        if (operationalChanges.has(k)) opsCount++;
-        if (
-          filterArea === "changes" ||
-          (filterArea === "schema"
-            ? schemaChanges.has(k)
-            : operationalChanges.has(k))
-        ) {
-          changes++;
-        }
-      }
     }
-    return { findings, high, changes, schemaCount, opsCount, checksEvaluated };
-  }, [page?.published, filterArea]);
-
+    if (purpose === "answers" && value.published_view === "advisors") {
+      return (
+        <Advisors report={value.data} refreshing={result.refreshing}>
+          <WindowContents {...scope} purpose="verified-answers" />
+        </Advisors>
+      );
+    }
+  }
   if (!page)
     return (
       <StateMessage
+        view={showCatalog ? "schema" : "answers"}
+        retry={result.retry}
         error={result.status === "error" ? result.message : undefined}
       />
     );
@@ -158,105 +126,59 @@ export function PublishedWindow({
         ? SlidersHorizontal
         : Layers3;
 
-  const areaSubtitle =
-    filterArea === "schema"
-      ? "Missing & redundant indexes, table bloat, statistics freshness, and schema DDL changes."
-      : filterArea === "operations"
-        ? "Engine settings posture, autovacuum/maintenance health, background jobs, and operational events."
-        : "Ranked index, posture, configuration, and maintenance advisors alongside recorded schema & setting changes.";
-
-  const filteredNotes = [
-    ...page.gaps.map((g) => humanizeGap(g.kind)),
-    ...page.qualifications.filter(
-      (q) =>
-        q !== "Illustrative archive for the local demo." &&
-        !q.startsWith("The demo contains one archived Top SQL report."),
-    ),
-  ];
-
-  const schemaCatalog = showCatalog ? page.telemetry?.schema : undefined;
+  if (showCatalog && page.telemetry?.schema) {
+    return <SchemaExplorer catalog={page.telemetry.schema} />;
+  }
 
   return (
     <div className="published-stack">
-      <section className="metrics metrics-4">
-        <div className={`metric ${stats.findings > 0 ? "metric-warn" : ""}`}>
-          <span>
-            <AreaIcon size={15} />
-            {filterArea === "schema"
-              ? "Index & schema findings"
-              : filterArea === "operations"
-                ? "Posture & config findings"
-                : "Diagnostic findings"}
-          </span>
-          <strong>{stats.findings}</strong>
-        </div>
-        <div className={`metric ${stats.high > 0 ? "metric-danger" : ""}`}>
-          <span>
-            <Flame size={15} />
-            High severity
-          </span>
-          <strong>{stats.high}</strong>
-        </div>
-        <div className="metric">
-          <span>
-            <GitCommitHorizontal size={15} />
-            {schemaCatalog ? "Tables & indexes" : "Recorded changes"}
-          </span>
-          <strong>
-            {schemaCatalog
-              ? `${schemaCatalog.tables.length} / ${schemaCatalog.indexes.length}`
-              : stats.changes}
-          </strong>
-        </div>
-        <div className="metric">
-          <span>
-            <CheckCircle2 size={15} />
-            Checks verified
-          </span>
-          <strong>
-            {stats.checksEvaluated || (page.published.length ? 18 : 0)}
-          </strong>
-        </div>
-      </section>
-
-      {schemaCatalog && <SchemaExplorer catalog={schemaCatalog} />}
-
+      {result.refreshing && <ReadProgress />}
       <section className="panel published-panel">
         <header className="panel-head fleet-panel-head">
-          <div className="panel-head-copy">
-            <h2 className="icon-heading">
-              <AreaIcon size={18} />
-              {w.published}
-            </h2>
-            <small>{areaSubtitle}</small>
-          </div>
+          {!inspecting && (
+            <div className="panel-head-copy">
+              <h2 className="icon-heading">
+                <AreaIcon size={18} />
+                {w.published}
+              </h2>
+              {(published.findings.length > 0 || published.changes.length > 0) && (
+                <small>
+                  {w.publishedFindings} {quantity(published.findings.length)}
+                  {published.high > 0 && (
+                    <>
+                      {" "}
+                      · {w.publishedHigh} {quantity(published.high)}
+                    </>
+                  )}
+                  {" · "}
+                  {w.advisorChanges} {quantity(published.changes.length)}
+                </small>
+              )}
+            </div>
+          )}
 
           <div className="fleet-controls">
-            <div
-              className="switcher"
-              role="group"
-              aria-label="Filter advisors and changes"
-            >
+            <div className="switcher" role="group" aria-label={w.published}>
               <button
                 type="button"
                 aria-pressed={filterArea === "changes"}
                 onClick={() => setFilterArea("changes")}
               >
-                All
+                {w.publishedAll}
               </button>
               <button
                 type="button"
                 aria-pressed={filterArea === "schema"}
                 onClick={() => setFilterArea("schema")}
               >
-                Indexes &amp; DDL ({stats.schemaCount})
+                {w.publishedSchema} ({quantity(published.totals.schema)})
               </button>
               <button
                 type="button"
                 aria-pressed={filterArea === "operations"}
                 onClick={() => setFilterArea("operations")}
               >
-                Operations &amp; config ({stats.opsCount})
+                {w.operations} ({quantity(published.totals.operations)})
               </button>
             </div>
             <span className="case-meta-pill">
@@ -266,58 +188,49 @@ export function PublishedWindow({
         </header>
 
         <div className="published-body">
-          {page.published.length === 0 && (
-            <div className="empty-state-box">
-              <p>{w.noPublished}</p>
-            </div>
-          )}
-          {page.published.map((analysis) => (
-            <PublishedAnalysis
-              key={captureKey(analysis.context.capture)}
-              analysis={analysis}
-              area={filterArea}
-              scope={{ resource, connection }}
+          {page.published.length === 0 ? (
+            <EmptyResult
+              icon={AreaIcon}
+              title={page.discovery_complete ? w.emptyAnalysis : w.incompleteRead}
+              range={report}
             />
-          ))}
-          {!page.discovery_complete && <p className="notice">{w.partial}</p>}
-          {filteredNotes.length > 0 && (
-            <div className="published-notes">
-              {filteredNotes.map((reason, i) => (
-                <p className="muted" key={i}>
-                  {reason}
-                </p>
-              ))}
-            </div>
+          ) : (
+            <>
+              <PublishedAnalysis page={published} scope={{ resource, connection }} />
+              <WindowNotes data={page} />
+            </>
           )}
         </div>
 
-        <footer className="table-foot">
-          <span>
-            {w.pages} {cursors.length}
-          </span>
-          <div>
-            <button
-              type="button"
-              className="button"
-              disabled={cursors.length === 1}
-              onClick={() => setCursors((v) => v.slice(0, -1))}
-            >
-              <ChevronLeft size={14} />
-              {w.prev}
-            </button>
-            <button
-              type="button"
-              className="button"
-              disabled={!page.next}
-              onClick={() => {
-                if (page.next) setCursors((v) => [...v, page.next]);
-              }}
-            >
-              {w.next}
-              <ChevronRight size={14} />
-            </button>
-          </div>
-        </footer>
+        {(page.next || cursors.length > 1) && (
+          <footer className="table-foot">
+            <span>
+              {w.pages} {cursors.length}
+            </span>
+            <div>
+              <button
+                type="button"
+                className="button"
+                disabled={result.refreshing || cursors.length === 1}
+                onClick={() => setPagination({ key, cursors: cursors.slice(0, -1) })}
+              >
+                <ChevronLeft size={14} />
+                {w.prev}
+              </button>
+              <button
+                type="button"
+                className="button"
+                disabled={result.refreshing || !page.next}
+                onClick={() => {
+                  if (page.next) setPagination({ key, cursors: [...cursors, page.next] });
+                }}
+              >
+                {w.next}
+                <ChevronRight size={14} />
+              </button>
+            </div>
+          </footer>
+        )}
       </section>
     </div>
   );

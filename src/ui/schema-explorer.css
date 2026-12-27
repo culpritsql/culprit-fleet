@@ -1,0 +1,159 @@
+.schema-explorer-panel .schema-explorer-head {
+  gap: 12px;
+  padding-block: 12px;
+}
+.schema-explorer-panel .catalog-tools .search-box {
+  flex: 1 1 220px;
+  max-width: 420px;
+  min-width: 0;
+}
+.schema-explorer-panel .schema-table-list,
+.schema-explorer-panel .schema-table-detail,
+.schema-explorer-panel .schema-detail-section {
+  grid-template-columns: minmax(0, 1fr);
+}
+.schema-explorer-panel .schema-table-summary {
+  grid-template-columns: minmax(0, 2fr) minmax(85px, 0.55fr) minmax(165px, 0.9fr) minmax(130px, 0.7fr);
+  padding-block: 10px;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.schema-explorer-panel .schema-table-card {
+  border-color: color-mix(in srgb, var(--line) 75%, transparent);
+}
+.schema-explorer-panel :is(.schema-tbl-ident > div, .schema-col-chip, .schema-detail-section) {
+  min-width: 0;
+}
+.schema-explorer-panel
+  :is(
+    .schema-tbl-name-row strong,
+    .schema-detail-section h4,
+    .schema-col-chip,
+    .schema-missing-item code,
+    .schema-cols-cell code,
+    .schema-filter-pill,
+    .schema-inc-pill
+  ) {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.schema-explorer-panel .schema-tbl-name-row strong {
+  font-size: 13px;
+}
+.schema-explorer-panel .schema-tbl-stat {
+  gap: 2px;
+}
+.schema-explorer-panel .schema-split-bar {
+  height: 4px;
+}
+.schema-explorer-panel .schema-col-top {
+  flex-wrap: wrap;
+}
+.schema-explorer-panel .schema-idx-name {
+  display: flex;
+}
+.schema-explorer-panel :is(td, th) {
+  padding: 10px 8px;
+}
+.schema-explorer-panel td {
+  font-size: 12.5px;
+}
+.schema-explorer-panel :is(td, th):first-child {
+  min-width: 14ch;
+  max-width: 30ch;
+  padding-left: 16px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.schema-explorer-panel :is(td, th):nth-child(n + 4):not(:last-child) {
+  text-align: right;
+}
+.schema-explorer-panel :is(td, th):last-child {
+  padding-right: 16px;
+}
+.schema-explorer-panel .schema-cols-cell {
+  min-width: 17ch;
+}
+.schema-explorer-panel .schema-cols-cell :is(.schema-inc-pill, .schema-filter-pill) {
+  margin-left: 3px;
+}
+
+@media (max-width: 860px) {
+  .schema-explorer-panel .schema-table-summary {
+    grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.4fr) minmax(0, 1fr);
+  }
+  .schema-explorer-panel .schema-tbl-ident {
+    grid-column: 1 / -1;
+  }
+  .schema-explorer-panel .catalog-tools {
+    min-width: 0;
+  }
+  .schema-explorer-panel .schema-tbl-stat {
+    align-self: start;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 560px) {
+  .schema-explorer-panel :is(.schema-explorer-head, .schema-table-summary, .schema-table-detail) {
+    padding-inline: 12px;
+  }
+  .schema-explorer-panel .catalog-tools .search-box {
+    flex-basis: 100%;
+    max-width: none;
+  }
+  .schema-explorer-panel .switcher button {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .schema-explorer-panel .schema-table-summary {
+    gap: 8px;
+  }
+  .schema-explorer-panel .schema-tbl-stat strong {
+    font-size: 12px;
+  }
+  .schema-explorer-panel .schema-kpi-band {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .schema-explorer-panel .schema-kpi-band > div {
+    padding: 10px 12px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .schema-explorer-panel .schema-kpi-band strong {
+    font-size: 13px;
+  }
+}
+
+.schema-explorer-panel .catalog-tools {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.schema-explorer-panel .catalog-tools .search-box {
+  margin-inline-end: auto;
+}
+.schema-explorer-panel .select-popover {
+  width: 242px;
+  min-width: 220px;
+}
+.schema-explorer-panel:has(.select-trigger[aria-expanded="true"]) {
+  overflow: visible;
+}
+@media (max-width: 560px) {
+  .schema-explorer-panel .catalog-tools {
+    padding-inline: 12px;
+  }
+  .schema-explorer-panel .select-menu,
+  .schema-explorer-panel .select-trigger {
+    width: 100%;
+  }
+  .schema-explorer-panel .select-trigger {
+    justify-content: space-between;
+  }
+  .schema-explorer-panel .select-popover {
+    left: 0;
+    right: auto;
+    max-width: 100%;
+  }
+}

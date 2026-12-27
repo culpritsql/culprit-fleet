@@ -1,6 +1,7 @@
 import { evidenceKey } from "./evidenceIdentity";
+import { changeKey, changeTime, type ChangeClock } from "./changeTime";
 import type { IncidentReadReport } from "./archiveTypes";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
   ChevronLeft,
@@ -10,7 +11,6 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import type { WarehouseWindowReport } from "../../vendor/culprit/app/src/gen/WarehouseWindowReport";
-import type { DiagnosticEvidenceRef } from "../../vendor/culprit/app/src/gen/DiagnosticEvidenceRef";
 import type { PublishedResourceSelector, WarehouseConnectionRef } from "./api";
 import { Evidence } from "./Evidence";
 import { stamp } from "./shared";
@@ -21,6 +21,7 @@ type EventFilter = "all" | "revision" | "change" | "deadlock";
 type UnifiedEvent =
   | {
       id: string;
+      revisionId: string;
       kind: "revision";
       at: string;
       lifecycle: string;
@@ -28,12 +29,13 @@ type UnifiedEvent =
       subtitle: string;
       detail: string;
       revision?: string;
-      original: DiagnosticEvidenceRef | null;
+      inspectable: boolean;
     }
   | {
       id: string;
       kind: "change";
       at: string;
+      clock: ChangeClock;
       changeKind: string;
       title: string;
       detail: string | null;
@@ -58,7 +60,11 @@ export function IncidentTimeline({
   connection: WarehouseConnectionRef;
   resource: PublishedResourceSelector;
 }) {
-  const [selected, setSelected] = useState<DiagnosticEvidenceRef | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = report.history.entries.find((entry) => entry.revision_id === selectedId)?.original;
+  useEffect(() => {
+    if (!selected) setSelectedId(null);
+  }, [selected]);
   const [filter, setFilter] = useState<EventFilter>("all");
 
   const items = useMemo<UnifiedEvent[]>(() => {
@@ -66,6 +72,7 @@ export function IncidentTimeline({
     for (const entry of report.history.entries) {
       out.push({
         id: "rev:" + entry.revision_id,
+        revisionId: entry.revision_id,
         kind: "revision",
         at: entry.recorded_at,
         lifecycle: entry.lifecycle,
@@ -73,16 +80,22 @@ export function IncidentTimeline({
         subtitle: `${w.first} ${stamp(entry.first_seen_at)} · ${w.last} ${stamp(entry.last_seen_at)}`,
         detail: entry.next_step,
         revision: entry.revision,
-        original: entry.original,
+        inspectable: !!entry.original,
       });
     }
+    const seenChanges = new Set<string>();
     for (const pub of windowReport?.published ?? []) {
       for (const ch of pub.changes) {
         const ev = ch.change.change;
+        if (ev.kind === "not-compared") continue;
+        const key = changeKey(ev);
+        if (seenChanges.has(key)) continue;
+        seenChanges.add(key);
         out.push({
-          id: "chg:" + ev.id + ev.at,
+          id: "chg:" + key,
           kind: "change",
           at: ev.at,
+          clock: ev,
           changeKind: ev.kind,
           title: ev.title.text,
           detail: ev.detail?.text ?? null,
@@ -105,8 +118,7 @@ export function IncidentTimeline({
   }, [report.history.entries, windowReport]);
 
   const filtered = useMemo(
-    () =>
-      filter === "all" ? items : items.filter((item) => item.kind === filter),
+    () => (filter === "all" ? items : items.filter((item) => item.kind === filter)),
     [items, filter],
   );
 
@@ -128,18 +140,9 @@ export function IncidentTimeline({
             {(
               [
                 ["all", `All events (${items.length})`],
-                [
-                  "revision",
-                  `Revisions (${items.filter((x) => x.kind === "revision").length})`,
-                ],
-                [
-                  "change",
-                  `Changes (${items.filter((x) => x.kind === "change").length})`,
-                ],
-                [
-                  "deadlock",
-                  `Deadlocks (${items.filter((x) => x.kind === "deadlock").length})`,
-                ],
+                ["revision", `Revisions (${items.filter((x) => x.kind === "revision").length})`],
+                ["change", `Changes (${items.filter((x) => x.kind === "change").length})`],
+                ["deadlock", `Deadlocks (${items.filter((x) => x.kind === "deadlock").length})`],
               ] as [EventFilter, string][]
             ).map(([key, label]) => (
               <button
@@ -157,7 +160,13 @@ export function IncidentTimeline({
       </header>
 
       {!filtered.length ? (
-        <div className="timeline-empty">{w.none}</div>
+        <div className="timeline-empty">
+          {filter !== "all"
+            ? w.timelineNoMatches
+            : report.discovery_complete && !report.gaps.length && !report.incidents.length
+              ? w.none
+              : w.limitedIncidents}
+        </div>
       ) : (
         <ol className="timeline-stream">
           {filtered.map((item) => {
@@ -174,7 +183,11 @@ export function IncidentTimeline({
             return (
               <li key={item.id} className="timeline-stream-item">
                 <div className="timeline-stream-time">
-                  <time dateTime={item.at}>{stamp(item.at)}</time>
+                  {item.kind === "change" ? (
+                    changeTime(item.clock)
+                  ) : (
+                    <time dateTime={item.at}>{stamp(item.at)}</time>
+                  )}
                 </div>
                 <div className={`timeline-stream-node node-${tone}`}>
                   {item.kind === "deadlock" ? (
@@ -196,21 +209,17 @@ export function IncidentTimeline({
                           : item.changeKind}
                     </span>
                     {item.kind === "revision" && item.revision !== undefined && (
-                      <span className="case-meta-pill">
-                        Revision #{item.revision}
-                      </span>
+                      <span className="case-meta-pill">Revision #{item.revision}</span>
                     )}
                   </div>
                   <h3>{item.title}</h3>
-                  {item.kind === "revision" && (
-                    <small className="timeline-sub">{item.subtitle}</small>
-                  )}
+                  {item.kind === "revision" && <small className="timeline-sub">{item.subtitle}</small>}
                   {item.detail && <p>{item.detail}</p>}
-                  {item.kind === "revision" && item.original && (
+                  {item.kind === "revision" && item.inspectable && (
                     <button
                       type="button"
                       className="button"
-                      onClick={() => setSelected(item.original)}
+                      onClick={() => setSelectedId(item.revisionId)}
                     >
                       {w.inspectRevision} {item.revision}
                       <ChevronRight size={13} />
@@ -225,11 +234,7 @@ export function IncidentTimeline({
 
       {selected && (
         <div className="timeline-evidence-drawer">
-          <button
-            type="button"
-            className="button"
-            onClick={() => setSelected(null)}
-          >
+          <button type="button" className="button" onClick={() => setSelectedId(null)}>
             <ChevronLeft size={13} /> Close evidence
           </button>
           <Evidence
@@ -244,8 +249,7 @@ export function IncidentTimeline({
       {report.history.limitations.length > 0 && (
         <details className="provenance-details">
           <summary>
-            Archive provenance &amp; verification notes (
-            {report.history.limitations.length})
+            Archive provenance &amp; verification notes ({report.history.limitations.length})
           </summary>
           <div className="provenance-body">
             {report.history.limitations.map((reason, i) => (

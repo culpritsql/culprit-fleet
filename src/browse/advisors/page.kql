@@ -1,0 +1,32 @@
+// Severity precedes the individual score, including at the response limit.
+| extend Priority=case(Severity == "high", 3, Severity == "medium", 2, Severity == "low", 1, 0)
+| order by Kind asc, Visible desc, Priority desc, Score desc, EventClock(At) desc, Id asc
+| extend Position=row_number(1,Kind != prev(Kind))
+// Keep each published answer intact. Bound the encoded page after ranking,
+// reserving separate space for findings and changes within the response budget.
+| extend Item=bag_pack("kind",Kind,"id",Id,"title",Title,"summary",Summary,
+        "category",Category,"severity",Severity,"at",At,"action",Action,
+        "verification",Verification,"occurrence",Occurrence)
+| extend Candidate=Visible and Position <= PerKind
+| extend Cost=iff(Candidate, string_size(tostring(Item)) + 1, 0)
+| extend Used=row_cumsum(iff(Cost <= ListBytes, Cost, 0), Kind != prev(Kind))
+| extend Fits=Cost <= ListBytes and Used <= ListBytes
+| extend Incomplete=Incomplete or (Candidate and not(Fits))
+| summarize LastAt=maxif(RecordedAt,Complete and Covered > 0),
+    Findings=countif(Kind == "finding" and Visible), Changes=countif(Kind == "change" and Visible),
+    InactiveCount=countif(Latest and Kind == "finding" and Versions == 1 and Inactive),
+    FindingGaps=countif(Kind == "finding" and Incomplete), ChangeGaps=countif(Kind == "change" and Incomplete),
+    Assessed=countif(Kind == "finding" and Complete),
+    Compared=countif(Kind == "change" and Complete and Covered > 0 and not(ComparisonGap)),
+    Items=make_list_if(Item,Candidate and Fits)
+| extend Status=tostring(bag_pack("findings_assessed",Assessed > 0,"changes_compared",Compared > 0,
+        "findings_total",Findings,"changes_total",Changes,"inactive_findings",InactiveCount,
+        "findings_incomplete",FindingGaps > 0,"changes_incomplete",ChangeGaps > 0))
+// Row zero carries coverage even when there are no visible answers.
+| mv-expand with_itemindex=Position Listed=array_concat(dynamic([{}]),Items)
+| project Kind=iff(Position == 0,"coverage",tostring(Listed["kind"])), Id=iff(Position == 0, SelectedEngine,tostring(Listed["id"])),
+    Title=tostring(Listed["title"]), Summary=tostring(Listed["summary"]), Category=tostring(Listed["category"]),
+    Severity=tostring(Listed["severity"]),
+    At=iff(Position == 0,tostring(LastAt),tostring(Listed["at"])), Action=tostring(Listed["action"]),
+    Verification=iff(Position == 0,"[]",tostring(Listed["verification"])),
+    Coverage=iff(Position == 0,Status,""), Occurrence=tostring(Listed["occurrence"])

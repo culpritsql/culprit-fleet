@@ -1,0 +1,100 @@
+/* Page layout, language picker and footer */
+
+#root {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+main {
+  flex: 1 0 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.lang-popover {
+  width: min(272px, 90vw);
+  max-height: min(72vh, 460px);
+  overflow-y: auto;
+}
+
+.lang-code-badge {
+  width: 30px;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--muted);
+  color: var(--subtle);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.theme-option[data-selected="true"] .lang-code-badge {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.fleet-footer {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-top: 30px;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  text-align: center;
+  color: var(--subtle);
+}
+
+.fleet-footer a {
+  color: inherit;
+  font-weight: 550;
+  text-decoration: none;
+}
+
+.fleet-footer a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+@media (max-width: 860px) {
+  .lang-picker .top-pill-label {
+    display: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .brand {
+    font-size: 17px;
+    gap: 6px;
+  }
+  .brand img {
+    width: 22px;
+    height: 22px;
+  }
+  .top-inner {
+    gap: 4px;
+  }
+  .top-controls {
+    gap: 3px;
+  }
+  .top-pill {
+    padding: 5px 6px;
+    gap: 3px;
+  }
+  .clock-pill-code {
+    font-size: 10.5px;
+  }
+  .top-icon-btn {
+    padding: 5px 6px !important;
+  }
+}

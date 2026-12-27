@@ -1,0 +1,56 @@
+// Standalone synthetic activity and wait histories. The Rust rehearsal inserts
+// the production coverage projection and delivery check, with no ADX tables.
+let pFrom = datetime(2026-01-03T11:00:00Z);
+let pUntil = pFrom + 1h;
+let pSchema = "fixture";
+let SelectedResourceId = "orders";
+let SelectedEngine = "mssql";
+let Cases = datatable(Scenario:string, ReadState:string, DeliveredRows:long, ExpectedRead:bool) [
+    "empty",       "empty",       0, true,
+    "nonempty",    "collected",   1, true,
+    "wrong-state", "collected",   0, false,
+    "unexpected",  "empty",       1, false,
+    "unavailable", "unavailable", 0, false,
+    "scope",       "empty",       0, false,
+    "count",       "empty",       0, false,
+    "error",       "empty",       0, false,
+    "stopped",     "empty",       0, false,
+    "disputed",    "empty",       0, false
+]
+| extend Channels=dynamic(["activity","wait"])
+| mv-expand Channel=Channels to typeof(string)
+| extend RangeId=strcat(Channel,"-",Scenario);
+let Published = Cases
+| extend ResourceId=SelectedResourceId, Engine=SelectedEngine, RangeKind="current",
+    DatabaseIdentified=true, MarkerTrusted=Scenario != "disputed", ReferencesComplete=true,
+    SourceId=Channel, ObservationId=RangeId, SourceName=Channel,
+    Dataset=iff(Channel == "wait","mssql.wait-counters","activity"),
+    CollectedFrom=pFrom, CollectedUntil=pFrom+2m, ObservedFrom=pFrom, ObservedUntil=pFrom+1m,
+    ObservedAt=pFrom, IntervalFrom=datetime(null), IntervalUntil=datetime(null),
+    ManifestSha256="fixture", OutboxId="queue", OwnerEpoch=long(1), CaptureSequence=long(1)
+| extend Coverage=bag_pack("state",ReadState,"records",iff(Scenario == "count",long(1),DeliveredRows),
+        "complete_scope",Scenario != "scope","error_code",iff(Scenario == "error","denied",""),
+        "stopped",iff(Scenario == "stopped","limit","")),
+    Batches=iff(DeliveredRows == 0,"[]",tostring(pack_array(bag_pack("delivery_required",true,
+        "batch_id","batch","rows",DeliveredRows,
+        "table",iff(Channel == "wait","CulpritWaitCountersV1","CulpritActivityV1"),
+        "stream",iff(Channel == "wait","wait-counter-samples","activity-observations")))))
+| extend SourceDescription=tostring(bag_pack("observation",bag_pack(
+    "kind",iff(Channel == "wait","snapshot","activity"),
+    "data",bag_pack("observed_from",ObservedFrom,"observed_until",ObservedUntil,
+        "at",ObservedAt,"observations",DeliveredRows,"native_rows",DeliveredRows,
+        "coverage",Coverage,"sources",pack_array(Coverage),"records",DeliveredRows))));
+$DELIVERIES
+$CAPTURES
+let Physical = Captures
+| where Expected > 0
+| project Kind, RangeId, BatchId="batch", RowOrdinal=long(1), Binding, CollectedUntil,
+    ResourceKind="database", SchemaDigest=pSchema, ReferencesComplete, ManifestSha256,
+    OutboxId, OwnerEpoch, CaptureSequence;
+let Readings = Captures
+| join kind=inner (CheckDeliveries(Captures,Physical)) on RangeId, Kind
+| project RangeId, Kind, ReadOk, Complete;
+Cases
+| join kind=leftouter Readings on RangeId
+| extend Passed=coalesce(Kind == Channel and Complete and ReadOk == ExpectedRead,false)
+| summarize Total=count(), Passed=countif(Passed), Failed=make_set_if(RangeId,not(Passed))

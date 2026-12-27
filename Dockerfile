@@ -3,12 +3,11 @@ WORKDIR /src
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
 COPY vendor/culprit/packages/culprit-archive-client/src vendor/culprit/packages/culprit-archive-client/src
-COPY vendor/culprit/app/src/gen vendor/culprit/app/src/gen
-COPY vendor/culprit/app/src/lib/rust-json.ts vendor/culprit/app/src/lib/rust-json.ts
-COPY vendor/culprit/app/src/test vendor/culprit/app/src/test
+COPY vendor/culprit/app/src vendor/culprit/app/src
 COPY vendor/culprit/fixtures/demo/mssql-demo.report.json vendor/culprit/fixtures/demo/
 COPY vendor/culprit/fixtures/incident-history.sample.json vendor/culprit/fixtures/
 COPY vendor/culprit/docs/images/logo.svg vendor/culprit/docs/images/logo.svg
+COPY public public
 COPY src/ui src/ui
 COPY index.html vite.config.ts tsconfig.json ./
 RUN bun run build
@@ -17,7 +16,7 @@ FROM rust:1-bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY vendor/culprit vendor/culprit
-COPY src/*.rs src/
+COPY src src
 COPY tests/native/publish_incident.rs tests/native/
 RUN cargo build --locked --release
 

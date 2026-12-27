@@ -6,34 +6,36 @@ license = "MIT"
 publish = false
 
 [features]
-local-azure-cli = ["dep:culprit-auth", "dep:culprit-auth-azure", "dep:culprit-model", "dep:culprit-process"]
+local-azure-cli = ["dep:async-trait", "dep:culprit-auth-azure"]
 
 [dependencies]
-culprit-auth = { path = "vendor/culprit/crates/authentication/culprit-auth", optional = true }
+async-trait = { version = "0.1", optional = true }
 culprit-auth-azure = { path = "vendor/culprit/crates/authentication/culprit-auth-azure", optional = true }
-culprit-model = { path = "vendor/culprit/crates/culprit-model", default-features = false, optional = true }
-culprit-process = { path = "vendor/culprit/crates/culprit-process", optional = true }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 chrono = { version = "0.4", default-features = false }
 axum = "0.8"
+culprit-auth = { path = "vendor/culprit/crates/authentication/culprit-auth" }
+culprit-core = { path = "vendor/culprit/crates/culprit-core", default-features = false }
+culprit-evidence = { path = "vendor/culprit/crates/culprit-evidence" }
+culprit-model = { path = "vendor/culprit/crates/culprit-model", default-features = false }
+culprit-mssql = { path = "vendor/culprit/crates/engines/mssql/knowledge", default-features = false }
+culprit-process = { path = "vendor/culprit/crates/culprit-process" }
+culprit-store-adx = { path = "vendor/culprit/crates/telemetry/culprit-store-adx", default-features = false }
+culprit-store-registry = { path = "vendor/culprit/crates/culprit-workspace/store-registry", default-features = false, features = ["auth-azure", "auth-aws", "builtin-recovery"] }
 culprit-archive-web = { path = "vendor/culprit/crates/culprit-archive-web" }
 culprit-portable-roster = { path = "vendor/culprit/crates/culprit-portable-roster", default-features = false, features = ["plan-codecs"] }
 culprit-protocol = { path = "vendor/culprit/crates/culprit-protocol" }
 openidconnect = "4.1"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
+serde_json = { version = "1", features = ["raw_value"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
 tokio-util = "0.7.20"
 tower-http = { version = "0.6", features = ["fs"] }
 url = "2"
 
 [dev-dependencies]
 async-trait = "0.1"
-culprit-auth = { path = "vendor/culprit/crates/authentication/culprit-auth" }
 culprit-blob-s3 = { path = "vendor/culprit/crates/recovery/culprit-blob-s3", features = ["write"] }
-culprit-core = { path = "vendor/culprit/crates/culprit-core", default-features = false }
-culprit-evidence = { path = "vendor/culprit/crates/culprit-evidence" }
-culprit-model = { path = "vendor/culprit/crates/culprit-model", default-features = false }
 culprit-native-collector = { path = "vendor/culprit/crates/culprit-native-collector", features = ["test-support"] }
 culprit-store-clickhouse = { path = "vendor/culprit/crates/telemetry/culprit-store-clickhouse", features = ["write"] }
 culprit-workspace = { path = "vendor/culprit/crates/culprit-workspace", default-features = false, features = ["collector", "test-support"] }

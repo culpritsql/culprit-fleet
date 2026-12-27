@@ -1,0 +1,35 @@
+dialog.tool-dialog {
+  --offset: min(8dvh, 68px);
+  position: fixed;
+  margin: var(--offset) auto;
+  padding: 0;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - var(--offset) * 2);
+  background: var(--panel-elevated);
+  color: var(--ink);
+  overscroll-behavior: contain;
+}
+dialog.tool-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+dialog.tool-dialog:not([open]) {
+  display: none;
+}
+dialog.tool-dialog::backdrop {
+  background: rgb(4 7 13 / 62%);
+  backdrop-filter: blur(4px);
+}
+dialog.tool-dialog :is(header, footer) {
+  flex-shrink: 0;
+}
+@media (max-width: 600px), (max-height: 580px) {
+  dialog.tool-dialog {
+    --offset: 10px;
+    max-width: calc(100vw - 16px);
+  }
+  dialog.tool-dialog .icon-button {
+    min-width: 36px;
+    min-height: 36px;
+  }
+}

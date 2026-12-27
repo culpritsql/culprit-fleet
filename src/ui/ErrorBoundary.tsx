@@ -1,5 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { AlertTriangle, RotateCcw } from "lucide-react";
+import { w } from "./i18n";
+import "./view-error.css";
 
 interface Props {
   resetKey?: string;
@@ -13,8 +15,8 @@ interface State {
 export class ErrorBoundary extends Component<Props, State> {
   state: State = { error: null };
 
-  static getDerivedStateFromError(error: Error): State {
-    return { error };
+  static getDerivedStateFromError(error: unknown): State {
+    return { error: error instanceof Error ? error : new Error(w.error) };
   }
 
   componentDidUpdate(prevProps: Props) {
@@ -32,17 +34,13 @@ export class ErrorBoundary extends Component<Props, State> {
     return (
       <section className="panel error-boundary-card" role="alert">
         <div className="error-boundary-head">
-          <AlertTriangle size={18} />
-          <strong>Could not render this view</strong>
+          <AlertTriangle size={18} aria-hidden />
+          <h2>{w.viewRenderError}</h2>
         </div>
         <p className="muted">{this.state.error.message}</p>
-        <button
-          type="button"
-          className="button"
-          onClick={() => this.setState({ error: null })}
-        >
+        <button type="button" className="button" onClick={() => this.setState({ error: null })}>
           <RotateCcw size={14} />
-          Retry view
+          {w.retry}
         </button>
       </section>
     );

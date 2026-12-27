@@ -1,0 +1,116 @@
+.empty-result {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  min-width: 0;
+  padding: clamp(18px, 2.4vw, 32px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.panel .empty-result {
+  border: 0;
+  background: none;
+}
+.empty-result-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.empty-result-copy {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.empty-result-copy h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.empty-result-copy p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--subtle);
+}
+.observed-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--subtle);
+  font-variant-numeric: tabular-nums;
+}
+.observed-range svg {
+  flex: none;
+}
+.read-details {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin: 10px 0;
+  font-size: 12px;
+  color: var(--subtle);
+}
+.read-details > summary {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  width: fit-content;
+  padding: 5px 8px;
+  gap: 6px;
+  border-radius: 6px;
+  list-style: none;
+  font-weight: 550;
+}
+.read-details > summary::-webkit-details-marker {
+  display: none;
+}
+.read-details > summary:hover,
+.read-details[open] > summary {
+  background: var(--muted);
+  color: var(--ink);
+}
+.read-details[open] > summary svg:last-child {
+  transform: rotate(90deg);
+}
+.read-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 10px 0;
+  color: var(--subtle);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.read-note svg {
+  flex: none;
+  margin-top: 3px;
+}
+.read-details ul {
+  max-width: 84ch;
+  margin: 10px 0 0 16px;
+  padding: 0 12px 0 16px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.read-details li + li {
+  margin-top: 4px;
+}
+@media (max-width: 560px) {
+  .empty-result {
+    gap: 12px;
+    align-items: flex-start;
+  }
+  .empty-result-copy {
+    flex-basis: calc(100% - 58px);
+  }
+  .empty-result > .button {
+    margin-left: 54px;
+  }
+}

@@ -3,8 +3,8 @@ import { Pause, Radio } from "lucide-react";
 import { isDemoMode } from "./api";
 import { useLocale, w } from "./i18n";
 
-const isAutomated =
-  typeof navigator !== "undefined" && Boolean(navigator.webdriver);
+const intervalSeconds = isDemoMode() ? 3 : 15;
+const isAutomated = typeof navigator !== "undefined" && Boolean(navigator.webdriver);
 
 let liveEnabled = !isAutomated && isDemoMode();
 let liveTick = 0;
@@ -21,12 +21,11 @@ function syncTimer() {
     timer = null;
   }
   if (!liveEnabled || typeof window === "undefined") return;
-  const intervalMs = isDemoMode() ? 3000 : 15000;
   timer = setInterval(() => {
     if (typeof document !== "undefined" && document.hidden) return;
     liveTick += 1;
     notify();
-  }, intervalMs);
+  }, intervalSeconds * 1000);
 }
 
 if (typeof window !== "undefined") {
@@ -45,11 +44,19 @@ export function getLiveTick(): number {
 }
 
 export function useLiveTick(): number {
-  return useSyncExternalStore(subscribe, () => liveTick, () => 0);
+  return useSyncExternalStore(
+    subscribe,
+    () => liveTick,
+    () => 0,
+  );
+}
+
+export function isLiveEnabled(): boolean {
+  return liveEnabled;
 }
 
 export function useLiveEnabled(): boolean {
-  return useSyncExternalStore(subscribe, () => liveEnabled, () => false);
+  return useSyncExternalStore(subscribe, isLiveEnabled, () => false);
 }
 
 export function setLiveEnabled(next: boolean) {
@@ -80,22 +87,12 @@ export function LivePulseToggle() {
       type="button"
       className={`top-pill live-pill ${enabled ? "live-active" : ""}`}
       aria-pressed={enabled}
-      title={
-        enabled
-          ? `Live auto-refresh active (${demo ? "3s stream" : "15s sink poll"}) — click to pause`
-          : "Enable live auto-refresh as new captures land in the warehouse"
-      }
+      title={enabled ? w.refreshRunning.replace("{seconds}", String(intervalSeconds)) : w.refreshEnable}
       onClick={() => setLiveEnabled(!enabled)}
     >
-      {enabled ? (
-        <span className="live-pulse-dot" aria-hidden="true" />
-      ) : (
-        <Pause size={12} />
-      )}
+      {enabled ? <span className="live-pulse-dot" aria-hidden="true" /> : <Pause size={12} />}
       {!enabled && <Radio size={12} className="live-radio-idle" />}
-      <span className="top-pill-label">
-        {enabled ? (demo ? w.live : w.live15s) : w.liveOff}
-      </span>
+      <span className="top-pill-label">{enabled ? (demo ? w.live : w.live15s) : w.liveOff}</span>
     </button>
   );
 }

@@ -1,7 +1,7 @@
 import type { DerivedCase, Participant } from "./archiveTypes";
 import type { DerivedStatement } from "../../vendor/culprit/app/src/gen/DerivedStatement";
 import type { DiagnosticCaptureRef } from "../../vendor/culprit/app/src/gen/DiagnosticCaptureRef";
-import type { BlockingReport, Changes, CollectedQueryWindowAnalysis, CompletedSpillEntry, CompletedSpillReport, JobExecutionEvent, MemoryClerkReport, PlanVariant, QueryStat, StorageReport, WindowOriginal, Workload } from "./archiveTypes";
+import type { BlockingReport, Changes, CollectedQueryWindowAnalysis, CompletedSpillEntry, CompletedSpillReport, JobExecutionEvent, MemoryClerkReport, PlanVariant, StorageReport, WindowOriginal, Workload } from "./archiveTypes";
 import sampleReportJson from "../../vendor/culprit/fixtures/demo/mssql-demo.report.json" with { type: "json" };
 import { partial, fromRust } from "../../vendor/culprit/app/src/test/fixtures";
 import { warehouseArtifactCase } from "../../vendor/culprit/app/src/test/warehouse-artifacts";
@@ -340,6 +340,11 @@ export const rows: WarehouseFleetRow[] = seeds.map((seed, i) => {
     recent_regressions: seed.regressions,
     recent_changes: 2,
     input_read_complete: seed.freshness !== "partial",
+    output_coverage: {
+      incidents: { state: "evaluated" },
+      findings: { state: "evaluated" },
+      changes: { state: "evaluated" },
+    },
     limitations: [],
     telemetry: seed.telemetry,
   };
@@ -609,6 +614,8 @@ function regionalRows(names: string[], stale = false): WarehouseFleetRow[] {
       ...row,
       active_incidents: 0,
       high_findings: stale ? 1 : 0,
+      needs_attention: stale,
+      input_read_complete: true,
       actionable_findings: 2,
       recent_regressions: 0,
       freshness: stale ? ("stale" as const) : ("observed" as const),

@@ -1,0 +1,37 @@
+// Synthetic publication retries. The source test inserts the actual marker
+// and catalog selectors, up to (but excluding) the physical evidence read.
+let pDatabase = "orders";
+let pVisible = "[]";
+let pAsOf = datetime(2026-01-02T00:00:00Z);
+let pUntil = pAsOf;
+let Probe = (Scenario:string, ExpectedHead:string) {
+    let Stored = datatable(Test:string, Revision:long, Copy:string) [
+        "all", 1, "same",
+        "all", 2, "same",
+        "identical", 2, "same",
+        "conflicting", 2, "different",
+        "cleared", 2, "different",
+        "cleared", 3, "same",
+        "owner-conflict", 2, "other-owner",
+        "owner-cleared", 2, "other-owner",
+        "owner-cleared", 3, "same"
+    ]
+    | where Test == "all" or Test == Scenario
+    | extend RangeId=strcat("read-", Revision), ManifestSha256=Copy,
+        CollectedUntil=pUntil-(4-Revision)*1m, CaptureSequence=Revision,
+        ResourceId="owner", HasDatabaseSelector=true, ResourceKind="database",
+        DatabaseSelector=iff(Copy == "other-owner","other",pDatabase), Engine="mssql",
+        HasAnalysisId=false, RangeKind="current", Dataset="tables",
+        OwnerEpoch=long(1), OutboxId="queue", ReferencesComplete=true,
+        SourceDescription='{"observation":{"kind":"snapshot","data":{}}}',
+        Batches="[]", DeliveredRows=iff(Revision == 3,long(0),long(1))
+    | project-away Test, Revision, Copy;
+    $RETRIES
+    $CATALOG_HEADS
+    Heads
+    | summarize Rows=count(), Selected=take_any(RangeId)
+    | project Scenario, Passed=iff(isempty(ExpectedHead),Rows == 0, Rows == 1 and Selected == ExpectedHead)
+};
+union (Probe("identical","read-2")), (Probe("conflicting","")), (Probe("cleared","read-3")),
+    (Probe("owner-conflict","")), (Probe("owner-cleared","read-3"))
+| summarize Total=count(), Passed=countif(Passed), Failed=make_set_if(Scenario,not(Passed))

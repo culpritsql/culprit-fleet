@@ -1,10 +1,26 @@
 # Development and verification
 
+## Follow an investigation
+
+| Responsibility | Owner |
+|---|---|
+| Choose the database, range and archive cutoff | [investigationClock.ts](../src/ui/investigationClock.ts) resolves a rolling preset or a fixed link once per refresh. [navigation.ts](../src/ui/navigation.ts) encodes the selection. |
+| Load the visible panels | [databaseReads.ts](../src/ui/databaseReads.ts) chooses the requests. [investigationReads.ts](../src/ui/investigationReads.ts) shares reads within the selection. The first successful panel can render while others load. A live refresh keeps the previous complete view together until the next one settles. |
+| Decode the wire response | [api.ts](../src/ui/api.ts) and [windowReply.ts](../src/ui/windowReply.ts) validate the workload text references before presentation. The collector owns SQL redaction. Render published text as text. |
+| Authorize an operation | [operation.rs](../src/archives/operation.rs) checks the resource and permission before dispatch from HTTP or MCP. The connection list exposes the archive reference and whether the UI can request ADX summaries. |
+| Manage work and reuse results | [read.rs](../src/archives/read.rs) coordinates HTTP reads. [dispatch.rs](../src/archives/dispatch.rs) bounds native work. [pages.rs](../src/pages.rs) owns report cache policy. The cache key includes operation, language and the complete request body. |
+| Read ADX summaries | [browse](../src/browse/mod.rs) selects a query for each requested section. [source.rs](../src/browse/source.rs) binds the recovery namespace. [workers.rs](../src/browse/workers.rs) limits large responses and CPU work. Each report owns its query, row decoding and coverage rules. |
+| Verify evidence | The pinned archive service reads incident revisions, originals and exports. Its incident endpoint accepts either a point in time or an explicit range with a cutoff. A compact page can load even when the wider database report exceeds its budget. |
+
+Keep expensive plan and original reads behind the user's selection. A missing measurement must stay unavailable. A missing actor or statement must never become an attribution on the strength of a nearby event.
+
 ## Validate
 
 ```sh
 cargo fmt --check
 cargo test --locked
+cargo test --locked --features local-azure-cli
+cargo clippy --locked --all-targets --all-features -- -D warnings
 bun install --frozen-lockfile
 bun run build
 cargo build --locked
@@ -21,7 +37,7 @@ python3 -B tests/native/verify.py
 | Input | Browser proof |
 |---|---|
 | Published SQL Server resource observation | After recovery restarts, Fleet opens the database and reports an empty incident window. |
-| PostgreSQL blocking corpus | A DBA opens the established blocking owner and reads the affected statement from its original. A fleet viewer receives a denial for the same incident link and a 403 when replaying the DBA's successful original-SQL request. |
+| PostgreSQL blocking corpus | A DBA reopens the same incident revision and participants at the exact recorded cutoff, then checks the affected SQL against its original. A fleet viewer receives a denial for the same incident link and a 403 when replaying the DBA's successful original-SQL request. |
 | Regional outage | The runner stops both European stores. Europe reports an error while the US fleet, incident and original remain accessible in the same web process. Each ClickHouse archive uses its own read-only login. |
 | Missing Azure identity | The same process opens an ADX/Blob configuration for Japan. Its missing workload identity assertion produces an error on the Japan card while the other archives remain independently readable. |
 

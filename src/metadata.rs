@@ -1,22 +1,43 @@
 use crate::access::Actor;
+use culprit_archive_web::MAX_CONCURRENT_REQUESTS;
 use culprit_protocol::{PublishedResourceSelector, WarehouseConnectionRef};
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
-use std::{
-    path::Path,
-    sync::{Arc, Mutex},
+use std::{path::Path, sync::Arc, time::Duration};
+use tokio::{
+    sync::{Mutex, Semaphore, oneshot},
+    time::{Instant, timeout_at},
 };
 
-const SCHEMA:&str = "
+const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS access_audit (
- id INTEGER PRIMARY KEY, at INTEGER NOT NULL DEFAULT(unixepoch()), issuer TEXT NOT NULL,
- subject TEXT NOT NULL, operation TEXT NOT NULL, archive TEXT, namespace TEXT, database_id TEXT, decision TEXT NOT NULL
+    id INTEGER PRIMARY KEY,
+    at INTEGER NOT NULL DEFAULT(unixepoch()),
+    issuer TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    archive TEXT,
+    namespace TEXT,
+    database_id TEXT,
+    decision TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS saved_views (
- id INTEGER PRIMARY KEY, issuer TEXT NOT NULL, subject TEXT NOT NULL, document TEXT NOT NULL,
- UNIQUE(issuer,subject,document)
+    id INTEGER PRIMARY KEY,
+    issuer TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    document TEXT NOT NULL,
+    UNIQUE(issuer, subject, document)
 );";
+const RECORD_ACCESS: &str = "
+INSERT INTO access_audit (issuer, subject, operation, archive, namespace, database_id, decision)
+VALUES (?, ?, ?, ?, ?, ?, ?)";
 const MAX_SAVED: i64 = 100;
+
+// Allow one HTTP concurrency window of active and waiting requests across
+// audit writes and saved views. Reserve most of the HTTP budget for the
+// archive. Queueing and SQLite file contention have independent limits.
+const ADMISSION_WAIT: Duration = Duration::from_secs(2);
+const SQLITE_BUSY_WAIT: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -41,8 +62,10 @@ pub struct ArchiveRange {
 impl ArchiveRange {
     fn valid(&self) -> bool {
         let parse = chrono::DateTime::parse_from_rfc3339;
-        matches!((parse(&self.from),parse(&self.until)),(Ok(from),Ok(until)) if from<until)
-            && parse(&self.recorded_before).is_ok()
+        let (Ok(from), Ok(until)) = (parse(&self.from), parse(&self.until)) else {
+            return false;
+        };
+        from < until && parse(&self.recorded_before).is_ok()
     }
 }
 
@@ -82,7 +105,10 @@ pub struct Bookmark {
 }
 
 #[derive(Clone)]
-pub struct Metadata(Arc<Mutex<Connection>>);
+pub struct Metadata {
+    database: Arc<Mutex<Connection>>,
+    requests: Arc<Semaphore>,
+}
 #[derive(Debug)]
 pub enum StoreError {
     Unavailable,
@@ -103,20 +129,43 @@ impl Metadata {
     pub fn open(path: &Path) -> Result<Self, rusqlite::Error> {
         let db = Connection::open(path)?;
         db.execute_batch(SCHEMA)?;
-        Ok(Self(Arc::new(Mutex::new(db))))
+        db.busy_timeout(SQLITE_BUSY_WAIT)?;
+        Ok(Self {
+            database: Arc::new(Mutex::new(db)),
+            requests: Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS)),
+        })
     }
+
     async fn transact<T: Send + 'static>(
         &self,
         job: impl FnOnce(&mut Connection) -> Result<T, StoreError> + Send + 'static,
     ) -> Result<T, StoreError> {
-        let owner = Arc::clone(&self.0);
-        tokio::task::spawn_blocking(move || {
-            let mut db = owner.lock().map_err(|_| StoreError::Unavailable)?;
+        let deadline = Instant::now() + ADMISSION_WAIT;
+        let request = Arc::clone(&self.requests)
+            .try_acquire_owned()
+            .map_err(|_| StoreError::Unavailable)?;
+        // Queue asynchronously in FIFO order. Only the connection owner may
+        // submit work to the runtime's shared blocking pool.
+        let mut db = timeout_at(deadline, Arc::clone(&self.database).lock_owned())
+            .await
+            .map_err(|_| StoreError::Unavailable)?;
+        let (start, started) = oneshot::channel();
+        let worker = tokio::task::spawn_blocking(move || {
+            let _request = request;
+            // A disconnected or expired waiter cannot start a late write.
+            // Once admitted the worker owns both guards through settlement.
+            if Instant::now() >= deadline || start.send(()).is_err() {
+                return Err(StoreError::Unavailable);
+            }
             job(&mut db)
-        })
-        .await
-        .map_err(|_| StoreError::Unavailable)?
+        });
+        if !matches!(timeout_at(deadline, started).await, Ok(Ok(()))) {
+            worker.abort();
+            return Err(StoreError::Unavailable);
+        }
+        worker.await.map_err(|_| StoreError::Unavailable)?
     }
+
     pub async fn audit(
         &self,
         actor: Actor,
@@ -125,14 +174,26 @@ impl Metadata {
         resource: Option<PublishedResourceSelector>,
         decision: &'static str,
     ) -> Result<(), StoreError> {
-        self.transact(move |db|{
-            let namespace=resource.as_ref().map(|r|r.namespace_id.as_str());
-            let database=resource.as_ref().map(|r|r.database.key());
-            db.execute("INSERT INTO access_audit(issuer,subject,operation,archive,namespace,database_id,decision) VALUES(?,?,?,?,?,?,?)",
-                params![actor.issuer,actor.subject,operation,archive,namespace,database,decision])?;
+        self.transact(move |db| {
+            let namespace = resource.as_ref().map(|r| r.namespace_id.as_str());
+            let database = resource.as_ref().map(|r| r.database.key());
+            db.execute(
+                RECORD_ACCESS,
+                params![
+                    actor.issuer,
+                    actor.subject,
+                    operation,
+                    archive,
+                    namespace,
+                    database,
+                    decision
+                ],
+            )?;
             Ok(())
-        }).await
+        })
+        .await
     }
+
     pub async fn list(&self, actor: Actor) -> Result<Vec<Bookmark>, StoreError> {
         self.transact(move |db| {
             let mut select = db.prepare(
@@ -150,6 +211,7 @@ impl Metadata {
         })
         .await
     }
+
     pub async fn save(&self, actor: Actor, view: SavedView) -> Result<(), StoreError> {
         let document = serde_json::to_string(&view)?;
         self.transact(move |db| {
@@ -173,6 +235,7 @@ impl Metadata {
         })
         .await
     }
+
     pub async fn remove(&self, actor: Actor, id: i64) -> Result<(), StoreError> {
         self.transact(move |db| {
             db.execute(
@@ -202,6 +265,143 @@ mod tests {
         }))
         .unwrap()
     }
+    fn assert_pending<F: Future>(future: std::pin::Pin<&mut F>) {
+        use std::task::{Context, Waker};
+        assert!(
+            future
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_full_queue_refuses_audits_and_cancelled_waiters_leave_no_writes() {
+        let store = Metadata::open(Path::new(":memory:")).unwrap();
+        let db = store.database.lock().await;
+        let mut queued = Vec::new();
+        for _ in 0..MAX_CONCURRENT_REQUESTS {
+            let mut request =
+                Box::pin(store.audit(actor("issuer", "sam"), "window", None, None, "allowed"));
+            assert_pending(request.as_mut());
+            queued.push(request);
+        }
+        let clone = store.clone();
+        assert!(matches!(
+            clone
+                .audit(actor("issuer", "sam"), "export", None, None, "allowed")
+                .await,
+            Err(StoreError::Unavailable)
+        ));
+        drop(queued);
+        assert_eq!(store.requests.available_permits(), MAX_CONCURRENT_REQUESTS);
+        drop(db);
+        clone
+            .audit(actor("issuer", "sam"), "window", None, None, "denied")
+            .await
+            .unwrap();
+        let db = store.database.lock().await;
+        let decisions: i64 = db
+            .query_row("SELECT count(*) FROM access_audit", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(decisions, 1);
+    }
+
+    #[tokio::test]
+    async fn a_disconnected_caller_cannot_release_an_active_transaction() {
+        let store = Metadata::open(Path::new(":memory:")).unwrap();
+        let writer = store.clone();
+        let (started, running) = oneshot::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let write = tokio::spawn(async move {
+            writer.transact(move |db| {
+                let tx = db.transaction()?;
+                tx.execute("INSERT INTO access_audit(issuer,subject,operation,decision) VALUES('test','sam','window','allowed')", [])?;
+                started.send(()).unwrap();
+                wait.recv_timeout(Duration::from_secs(5)).unwrap();
+                tx.commit()?;
+                Ok(())
+            }).await
+        });
+        running.await.unwrap();
+        write.abort();
+        assert!(write.await.unwrap_err().is_cancelled());
+        assert_eq!(
+            store.requests.available_permits(),
+            MAX_CONCURRENT_REQUESTS - 1
+        );
+        assert!(store.database.try_lock().is_err());
+        release.send(()).unwrap();
+        let count = store
+            .transact(|db| {
+                Ok(
+                    db.query_row("SELECT count(*) FROM access_audit", [], |row| {
+                        row.get::<_, i64>(0)
+                    })?,
+                )
+            })
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(store.requests.available_permits(), MAX_CONCURRENT_REQUESTS);
+    }
+
+    #[test]
+    fn cancellation_before_a_blocking_worker_starts_skips_the_job() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let store = Metadata::open(Path::new(":memory:")).unwrap();
+            let (started, running) = oneshot::channel();
+            let (release, wait) = std::sync::mpsc::channel();
+            let busy = tokio::task::spawn_blocking(move || {
+                started.send(()).unwrap();
+                wait.recv_timeout(Duration::from_secs(5)).unwrap();
+            });
+            running.await.unwrap();
+            let owner = actor("issuer", "sam");
+            let mut save = Box::pin(store.save(owner.clone(), view(0)));
+            assert_pending(save.as_mut());
+            assert!(store.database.try_lock().is_err());
+            drop(save);
+            release.send(()).unwrap();
+            busy.await.unwrap();
+            assert!(store.list(owner).await.unwrap().is_empty());
+            assert_eq!(store.requests.available_permits(), MAX_CONCURRENT_REQUESTS);
+        });
+    }
+
+    #[tokio::test]
+    async fn external_writer_contention_fails_closed_and_recovers_without_retrying_a_late_write() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("workspace.sqlite3");
+        let store = Metadata::open(&path).unwrap();
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let owner = actor("issuer", "sam");
+        assert!(matches!(
+            store
+                .audit(owner.clone(), "fleet", None, None, "allowed")
+                .await,
+            Err(StoreError::Unavailable)
+        ));
+        other.execute_batch("ROLLBACK").unwrap();
+        store
+            .audit(owner, "fleet", None, None, "denied")
+            .await
+            .unwrap();
+        let decisions: String = other
+            .query_row(
+                "SELECT group_concat(decision) FROM access_audit",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(decisions, "denied");
+    }
+
     #[tokio::test]
     async fn saves_are_idempotent_limited_and_owned_by_issuer_and_subject() {
         let store = Metadata::open(Path::new(":memory:")).unwrap();

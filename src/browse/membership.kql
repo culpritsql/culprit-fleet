@@ -1,0 +1,111 @@
+declare query_parameters(pContract:string,pSchema:string,pRecovery:string,pDatabase:string,pFrom:datetime,pUntil:datetime,pAsOf:datetime,pVisible:string='[]');
+// The view selects its own native interval or catalog predecessor. Acquisition is a separate cutoff.
+let Stored = CulpritPublishedRangesV1
+    | where ContractId == pContract and SchemaDigest == pSchema and RecoveryStoreId == pRecovery
+    | where CollectedUntil <= pAsOf;
+// Compare all copies in this namespace before a database filter could hide a conflict.
+let Repeated = materialize(Stored
+    | summarize Copies=count() by RangeId
+    | where Copies > 1
+    | project RangeId);
+let RetryVariants = Stored
+    | where RangeId in (Repeated)
+    | distinct $FIELDS;
+// Identical retries are a single publication. Keep the clocks of disputed
+// markers until each projection has selected its head. A conflict over who
+// owned a read also prevents selecting that lifetime as the current one.
+let Disputed = materialize(RetryVariants
+    | summarize Variants=count(), Owners=make_set(tostring(pack_array(ResourceKind, HasDatabaseSelector,
+        DatabaseSelector, ResourceId, Engine, CollectedUntil)), 2) by RangeId
+    | where Variants > 1
+    | project RangeId, AmbiguousOwner=array_length(Owners) > 1);
+let Published = union
+    (Stored | where RangeId !in (Repeated) | project $FIELDS | extend MarkerTrusted=true, OwnerTrusted=true),
+    (RetryVariants
+        | extend MarkerTrusted=RangeId !in (Disputed | project RangeId),
+                 OwnerTrusted=RangeId !in (Disputed | where AmbiguousOwner | project RangeId))
+    | where ResourceKind == "database" and HasDatabaseSelector and isnotempty(DatabaseSelector)
+    | where isempty(pDatabase) or DatabaseSelector == pDatabase
+    | where pVisible == '[]' or DatabaseSelector in (parse_json(pVisible));
+// The selector can outlive a database. Choose the latest unambiguous owner
+// at the window boundary before looking for a particular kind of capture.
+let SelectedDatabase = toscalar(Published
+    | where isnotempty(pDatabase) and CollectedUntil <= pUntil
+    | summarize Newest=max(CollectedUntil), Uncertain=maxif(CollectedUntil, not(OwnerTrusted)),
+        AnalysisAt=maxif(CollectedUntil, HasAnalysisId),
+        HistoryAt=maxif(CollectedUntil, RangeKind == "native-interval") by ResourceId, Engine
+    | summarize Choices=count(), take_any(ResourceId, Engine, AnalysisAt, HistoryAt, Uncertain) by Newest
+    | top 1 by Newest desc
+    | where Choices == 1 and (isnull(Uncertain) or Uncertain < Newest)
+    | project pack_array(ResourceId, Engine, AnalysisAt, HistoryAt));
+let SelectedResourceId = tostring(SelectedDatabase[0]);
+let SelectedEngine = tostring(SelectedDatabase[1]);
+// The latest derived capture owns the approved display name. Query History
+// can also prove the physical database name, even when the approved name is
+// absent. Resolve only the newest markers in the selected database lifetime.
+// A malformed or conflicting marker withholds the label, not the page.
+let SelectedDisplay = tostring(toscalar(Published
+    | where isnotempty(SelectedResourceId) and ResourceId == SelectedResourceId and Engine == SelectedEngine
+    | where (HasAnalysisId and CollectedUntil == todatetime(SelectedDatabase[2]))
+        or (RangeKind == "native-interval" and CollectedUntil == todatetime(SelectedDatabase[3]))
+    | extend O=parse_json(SourceDescription).observation
+    // parse_json coerces GUID-shaped incarnation strings to lowercase. Keep
+    // the original JSON for identity checks and exact approved spellings.
+    | extend A=O.data.acquisition_owner, I=O.data.interval,
+        RawTarget=extract_json("$.observation.data.acquisition_owner.target",SourceDescription,typeof(string)),
+        RawName=extract_json("$.observation.data.display.database_name",SourceDescription,typeof(string))
+    | extend Bound=MarkerTrusted and DatabaseIdentified and ReferencesComplete and CollectedFrom <= CollectedUntil and case(
+        HasAnalysisId, tostring(O.kind) == "derived-diagnosis" and isnotempty(AnalysisId)
+            and tostring(O.data.analysis_id) == AnalysisId and RecordedAt == todatetime(O.data.recorded_at)
+            and RecordedAt <= CollectedUntil and JudgedReadUntil == todatetime(O.data.judged_read_until)
+            and JudgedReadUntil <= RecordedAt and isnotempty(JudgedSourceId)
+            and iff(HasDatabaseName, isnotempty(DatabaseName) and RawName == DatabaseName,
+                isnull(O.data.display.database_name) and isempty(DatabaseName)),
+        tostring(O.kind) == "query-history" and HasIntervalId and isnotempty(IntervalId)
+            and tostring(I.native_id) == IntervalId and todatetime(I.from) == IntervalFrom and todatetime(I.until) == IntervalUntil
+            and IntervalFrom < IntervalUntil and IntervalUntil <= CollectedUntil
+            and todatetime(A.observed_from) <= todatetime(A.observed_until) and todatetime(A.observed_until) <= CollectedUntil
+            and isnotempty(RawTarget) and tostring(A.target.scope) == "database" and tostring(A.target.identity.engine) == SelectedEngine)
+    | summarize Invalid=countif(not(coalesce(Bound,false))), Names=make_set_if(DatabaseName, HasAnalysisId, 2),
+        Targets=make_set_if(RawTarget, not(HasAnalysisId), 2)
+    | where Invalid == 0 and array_length(Names) <= 1 and array_length(Targets) <= 1
+    | where isnotempty(tostring(Names[0])) or isnotnull(Targets[0])
+    | project Proof=tostring(bag_pack("name",tostring(Names[0]),"target_json",Targets[0],"resource",SelectedResourceId,"engine",SelectedEngine))
+    | where string_size(Proof) <= 8192));
+// A projection supplies the selected markers and exact physical rows after
+// full-row DISTINCT. Binding compares each view's additional identity fields.
+// Validate receipts before dropping conflicting copies or selecting a winner.
+let CheckDeliveries = (
+    Headers:(Kind:string, RangeId:string, Batches:string, TableName:string, StreamName:string,
+        Expected:long, Binding:string, ReferencesComplete:bool, CollectedUntil:datetime, ManifestSha256:string, OutboxId:string,
+        OwnerEpoch:long, CaptureSequence:long),
+    Physical:(Kind:string, RangeId:string, BatchId:string, RowOrdinal:long, Binding:string, CollectedUntil:datetime,
+        ResourceKind:string, SchemaDigest:string, ReferencesComplete:bool, ManifestSha256:string,
+        OutboxId:string, OwnerEpoch:long, CaptureSequence:long)) {
+    let Membership = materialize(Headers
+        | mv-expand Entry=parse_json(Batches)
+        | where tobool(Entry.delivery_required) and tostring(Entry.table) == TableName
+        | extend BatchId=tostring(Entry.batch_id), BatchRows=tolong(Entry.rows), RightStream=tostring(Entry.stream) == StreamName
+        | summarize Copies=count(), take_any(BatchRows, RightStream, Expected, Binding, ReferencesComplete, CollectedUntil,
+            ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence) by Kind, RangeId, BatchId
+        | project Kind, RangeId, BatchId, BatchRows,
+            ValidBatch=Copies == 1 and isnotempty(BatchId) and isnotnull(BatchRows) and BatchRows between (long(0) .. Expected) and RightStream,
+            ExpectedBinding=Binding, ExpectedReferences=ReferencesComplete, ExpectedClock=CollectedUntil, ExpectedManifest=ManifestSha256,
+            ExpectedOutbox=OutboxId, ExpectedEpoch=OwnerEpoch, ExpectedSequence=CaptureSequence);
+    let Arrivals = Physical
+        | join kind=leftouter Membership on RangeId, Kind, BatchId
+        | extend Fits=ValidBatch and RowOrdinal >= 1 and RowOrdinal <= BatchRows
+            and ResourceKind == "database" and SchemaDigest == pSchema and ReferencesComplete == ExpectedReferences
+            and Binding == ExpectedBinding and CollectedUntil == ExpectedClock and ManifestSha256 == ExpectedManifest
+            and OutboxId == ExpectedOutbox and OwnerEpoch == ExpectedEpoch and CaptureSequence == ExpectedSequence
+        | summarize Variants=count(), Accepted=countif(Fits) by RangeId, Kind, BatchId, RowOrdinal
+        | summarize Arrived=count(), BadRows=countif(Variants != 1 or Accepted != 1) by RangeId, Kind;
+    // Unique in-bounds ordinals can only reach the announced total if every
+    // declared batch is present in full. An empty evaluation needs no rows.
+    Headers
+    | project Kind, RangeId, Expected, HasBatches=isnotnull(array_length(parse_json(Batches)))
+    | join kind=leftouter (Membership | summarize Announced=sum(BatchRows), BadBatches=countif(not(ValidBatch)) by RangeId, Kind) on RangeId, Kind
+    | join kind=leftouter Arrivals on RangeId, Kind
+    | project RangeId, Kind, Complete=HasBatches and coalesce(Announced,long(0)) == Expected
+        and coalesce(Arrived,long(0)) == Expected and coalesce(BadBatches,long(0)) == 0 and coalesce(BadRows,long(0)) == 0
+};

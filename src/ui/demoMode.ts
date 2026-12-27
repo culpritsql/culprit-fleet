@@ -1,6 +1,7 @@
 import { version } from "../../package.json";
 import type { Bookmark, SavedView, Session } from "./api";
-import type { PaletteDemoScenario, PaletteResource } from "./CommandPalette";
+import type { PaletteDemoScenario } from "./CommandPalette";
+import { observedDatabase } from "./databaseDirectory";
 import {
   archives,
   around,
@@ -68,16 +69,11 @@ function writeDemoBookmarks(items: Bookmark[]) {
 
 function cloneJson<T>(value: unknown): T {
   return JSON.parse(
-    JSON.stringify(value, (_, item) =>
-      typeof item === "bigint" ? item.toString() : item,
-    ),
+    JSON.stringify(value, (_, item) => (typeof item === "bigint" ? item.toString() : item)),
   ) as T;
 }
 
-function evolveFleetReport(
-  rep: WarehouseFleetReport,
-  tick: number,
-): WarehouseFleetReport {
+function evolveFleetReport(rep: WarehouseFleetReport, tick: number): WarehouseFleetReport {
   if (tick <= 0) return rep;
   const copy = structuredClone(rep);
   copy.rows = copy.rows.map((row, idx) => {
@@ -85,14 +81,8 @@ function evolveFleetReport(
     const phase = tick * 0.85 + idx * 1.3;
     const deltaCpu = Math.round(Math.sin(phase) * 4 + Math.cos(phase * 0.6) * 2);
     const deltaMem = Math.round(Math.cos(phase * 0.5) * 2);
-    const nextCpu = Math.max(
-      5,
-      Math.min(99, (row.telemetry.cpu_pct ?? 30) + deltaCpu),
-    );
-    const nextMem = Math.max(
-      20,
-      Math.min(97, (row.telemetry.memory_pct ?? 50) + deltaMem),
-    );
+    const nextCpu = Math.max(5, Math.min(99, (row.telemetry.cpu_pct ?? 30) + deltaCpu));
+    const nextMem = Math.max(20, Math.min(97, (row.telemetry.memory_pct ?? 50) + deltaMem));
     const spark = [...(row.telemetry.load_sparkline ?? [])];
     if (spark.length >= 4) {
       const shifted = spark.slice(1);
@@ -109,10 +99,7 @@ function evolveFleetReport(
   return copy;
 }
 
-function evolveWindowReport(
-  rep: WarehouseWindowReport,
-  tick: number,
-): WarehouseWindowReport {
+function evolveWindowReport(rep: WarehouseWindowReport, tick: number): WarehouseWindowReport {
   if (tick <= 0 || !rep.telemetry) return rep;
   const copy = structuredClone(rep);
   const res = copy.telemetry?.resources[0];
@@ -121,8 +108,7 @@ function evolveWindowReport(
       const wave = Math.round(Math.sin(tick * 0.7 + idx * 0.45) * 3);
       return {
         ...s,
-        cpu_pct:
-          s.cpu_pct != null ? Math.max(5, Math.min(99, s.cpu_pct + wave)) : null,
+        cpu_pct: s.cpu_pct != null ? Math.max(5, Math.min(99, s.cpu_pct + wave)) : null,
         data_io_pct:
           s.data_io_pct != null
             ? Math.max(2, Math.min(95, s.data_io_pct + Math.round(wave * 0.7)))
@@ -159,8 +145,7 @@ function demoMcpCall(body: {
         tools: [
           {
             name: "list_archives",
-            description:
-              "List authorized regional scale units / archives and granted RBAC permissions.",
+            description: "List authorized regional scale units / archives and granted RBAC permissions.",
           },
           {
             name: "fleet_overview",
@@ -179,8 +164,7 @@ function demoMcpCall(body: {
           },
           {
             name: "diff_execution_plans",
-            description:
-              "Compare two captured execution plans and explain operator & cost regressions.",
+            description: "Compare two captured execution plans and explain operator & cost regressions.",
           },
         ],
       },
@@ -211,8 +195,12 @@ function demoMcpCall(body: {
         },
       };
     }
-    const us = archives[0]!;
-    const rep = fleet(us, fleetRequest(around, 8, true));
+    const selected = archives.find((item) => item.name === body.params?.arguments?.archive);
+    if (!selected) {
+      const error = { code: -32602, message: "Unknown sample archive" };
+      return { jsonrpc: "2.0", id, error };
+    }
+    const rep = fleet(selected, fleetRequest(around, 8, true));
     return {
       jsonrpc: "2.0",
       id,
@@ -222,7 +210,7 @@ function demoMcpCall(body: {
             type: "text",
             text: JSON.stringify(
               {
-                archive: us.name,
+                archive: selected.name,
                 summary: rep.summary,
                 attention_databases: rep.rows.map((r) => ({
                   database: r.database_name,
@@ -245,11 +233,7 @@ function demoMcpCall(body: {
   return { jsonrpc: "2.0", id, result: {} };
 }
 
-export async function demoRequest<T>(
-  method: string,
-  path: string,
-  body?: unknown,
-): Promise<T> {
+export async function demoRequest<T>(method: string, path: string, body?: unknown): Promise<T> {
   const tick = getLiveTick();
 
   if (method === "POST" && path === "/mcp") {
@@ -279,6 +263,7 @@ export async function demoRequest<T>(
     return cloneJson<T>(
       archives.map(({ name, revision }) => ({
         reference: { name, revision },
+        projected: false,
       })),
     );
   }
@@ -303,9 +288,7 @@ export async function demoRequest<T>(
 
   if (method === "POST" && path === "/api/plans/diff") {
     const req = body as { a: Plan; b: Plan; nameA: string; nameB: string };
-    return cloneJson<T>(
-      computeDemoPlanDiff(req.a, req.b, req.nameA, req.nameB),
-    );
+    return cloneJson<T>(computeDemoPlanDiff(req.a, req.b, req.nameA, req.nameB));
   }
 
   const envelope = body as {
@@ -314,37 +297,24 @@ export async function demoRequest<T>(
     request?: unknown;
   };
   const archive = archives.find(
-    (a) =>
-      a.name === envelope?.connection?.name &&
-      a.revision === envelope?.connection?.revision,
+    (a) => a.name === envelope?.connection?.name && a.revision === envelope?.connection?.revision,
   );
   if (!archive) throw new Error("Unknown sample archive.");
 
   switch (path) {
     case "/api/archive/fleet":
       return cloneJson<T>(
-        evolveFleetReport(
-          fleet(archive, envelope.request as WarehouseFleetRequest),
-          tick,
-        ),
+        evolveFleetReport(fleet(archive, envelope.request as WarehouseFleetRequest), tick),
       );
     case "/api/archive/incident":
-      return cloneJson<T>(
-        incidentForResource(archive, envelope.resource?.database ?? ""),
-      );
+      return cloneJson<T>(incidentForResource(archive, envelope.resource?.database ?? ""));
     case "/api/archive/window":
       return cloneJson<T>(
-        evolveWindowReport(
-          sampleWindow(archive, envelope.request as WarehouseWindowQuery),
-          tick,
-        ),
+        evolveWindowReport(sampleWindow(archive, envelope.request as WarehouseWindowQuery), tick),
       );
     case "/api/archive/artifacts":
     case "/api/archive/export": {
-      const res = sampleArtifacts(
-        archive,
-        envelope.request as WarehouseArtifactQuery,
-      );
+      const res = sampleArtifacts(archive, envelope.request as WarehouseArtifactQuery);
       if (!res) throw new Error("No original record was returned.");
       return cloneJson<T>(res);
     }
@@ -404,22 +374,8 @@ export function getDemoScenarios(): PaletteDemoScenario[] {
   ];
 }
 
-export function getDemoPaletteResources(): PaletteResource[] {
-  return archives.flatMap((arch) =>
-    arch.rows.map((row) => ({
-      name: row.database_name,
-      engine: row.engine,
-      environment: row.environment,
-      archive: { name: arch.name, revision: arch.revision },
-      selector: row.selector,
-      around: row.latest_observed_until ?? row.latest_collected_until,
-      freshness: row.freshness,
-      sharedGroup: row.shared_group,
-      activeIncidents: row.active_incidents,
-      cpuPct: row.telemetry?.cpu_pct ?? null,
-      memoryPct: row.telemetry?.memory_pct ?? null,
-      dominantWait: row.telemetry?.dominant_wait ?? null,
-      latestCollectedUntil: row.latest_collected_until,
-    })),
+export function getDemoDatabases() {
+  return archives.flatMap((archive) =>
+    archive.rows.map((row) => observedDatabase({ name: archive.name, revision: archive.revision }, row)),
   );
 }

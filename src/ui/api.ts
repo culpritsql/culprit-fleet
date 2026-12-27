@@ -1,3 +1,6 @@
+import type { WarehouseIncidentView } from "../../vendor/culprit/app/src/gen/WarehouseIncidentView";
+import type { WarehouseFleetRowTelemetry } from "../../vendor/culprit/app/src/gen/WarehouseFleetRowTelemetry";
+import { decodeWindow, type WindowReply } from "./windowReply";
 import { createContext, useContext, useEffect, useState } from "react";
 import {
   createArchiveClient,
@@ -9,25 +12,28 @@ import {
   type WarehouseArtifactReport,
   type WarehouseConnectionRef,
   type WarehouseFleetRequest,
+  type WarehouseWindowQuery,
 } from "../../vendor/culprit/packages/culprit-archive-client/src";
 import { getLocaleSpec, w as words } from "./i18n";
-export type {
-  Plan,
-  PlanDiff,
-  WarehouseConnectionRef,
-  WarehouseFleetRequest,
-  PublishedResourceSelector,
-};
+export type { Plan, PlanDiff, WarehouseConnectionRef, WarehouseFleetRequest, PublishedResourceSelector };
 import type { Section, ArchiveRange } from "./navigation";
 
 export const DEMO_NOW_ISO = "2026-10-11T12:14:00.000Z";
 
+function browserOnly(search: string): boolean {
+  return import.meta.env.VITE_DEMO_MODE === "true" || new URLSearchParams(search).get("demo") === "1";
+}
+
+// A document owns one transport, session and set of archive readers. A URL
+// change must never redirect pending work to the other transport.
+const demoTransport = browserOnly(typeof window === "undefined" ? "" : window.location.search);
+
 export function isDemoMode(): boolean {
-  if (import.meta.env.VITE_DEMO_MODE === "true") return true;
-  if (typeof window !== "undefined") {
-    return new URLSearchParams(window.location.search).get("demo") === "1";
-  }
-  return false;
+  return demoTransport;
+}
+
+export function changesTransport(search: string): boolean {
+  return browserOnly(search) !== demoTransport;
 }
 
 export function isSampleEstate(
@@ -58,6 +64,9 @@ export function fleetNowIso(
 export function archiveKey(connection: WarehouseConnectionRef) {
   return JSON.stringify([connection.name, connection.revision]);
 }
+
+export type WindowPurpose =
+  Section | "answers" | "coverage" | "verified" | "verified-workload" | "verified-answers";
 
 export type ArchiveScope = {
   connection: WarehouseConnectionRef;
@@ -99,9 +108,7 @@ export interface Session {
   }[];
 }
 
-export const ReadDefaults = createContext<Session["read_defaults"] | null>(
-  null,
-);
+export const ReadDefaults = createContext<Session["read_defaults"] | null>(null);
 export function useReadDefaults() {
   const defaults = useContext(ReadDefaults);
   if (!defaults) throw new Error(words.error);
@@ -132,8 +139,7 @@ async function request<T>(
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok) {
-    if (response.status === 401)
-      window.dispatchEvent(new Event("session-expired"));
+    if (response.status === 401) window.dispatchEvent(new Event("session-expired"));
     const raw = await response.text();
     let message = raw;
     try {
@@ -147,23 +153,31 @@ async function request<T>(
   return response.json() as Promise<T>;
 }
 
-const transport = <T>(
-  method: "GET" | "POST",
-  path: string,
-  body?: unknown,
-  signal?: AbortSignal,
-) => request<T>(path, signal, body, method);
+const transport = <T>(method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal) =>
+  request<T>(path, signal, body, method);
 
 const archive = createArchiveClient(transport);
 const plans = createArchivePlanClient(transport);
 
+interface ArchiveEntry {
+  reference: WarehouseConnectionRef;
+  projected: boolean;
+}
+
+type VisibleResource = {
+  resource_id: string;
+  selector: PublishedResourceSelector;
+};
+
+export type Overview = {
+  published_view: "overview";
+  data: (VisibleResource & { at: string; telemetry: WarehouseFleetRowTelemetry })[];
+};
+
 export const api = {
-  saved: (signal: AbortSignal) =>
-    request<Bookmark[]>("/api/workspace/saved", signal),
-  save: (view: SavedView) =>
-    request<void>("/api/workspace/saved", undefined, view),
-  remove: (id: number) =>
-    request<void>("/api/workspace/saved/" + id, undefined, undefined, "DELETE"),
+  saved: (signal: AbortSignal) => request<Bookmark[]>("/api/workspace/saved", signal),
+  save: (view: SavedView) => request<void>("/api/workspace/saved", undefined, view),
+  remove: (id: number) => request<void>("/api/workspace/saved/" + id, undefined, undefined, "DELETE"),
   exportOriginal: (
     connection: WarehouseConnectionRef,
     query: WarehouseArtifactQuery,
@@ -174,13 +188,56 @@ export const api = {
       request: query,
     }),
   session: (signal: AbortSignal) => request<Session>("/api/session", signal),
-  connections: async (signal: AbortSignal) =>
-    (await archive.warehouseConnections(signal)).map(
-      ({ reference }) => reference,
-    ),
+  connections: async (signal: AbortSignal) => {
+    const directory = await request<ArchiveEntry[]>("/api/archive/connections", signal);
+    return {
+      connections: directory.map(({ reference }) => reference),
+      projected: new Set(
+        directory.flatMap(({ reference, projected }) => (projected ? [archiveKey(reference)] : [])),
+      ),
+    };
+  },
+  overview: (
+    connection: WarehouseConnectionRef,
+    asOf: string,
+    rows: VisibleResource[],
+    signal: AbortSignal,
+  ) =>
+    request<Overview>("/api/archive/overview", signal, {
+      connection,
+      request: {
+        as_of: asOf,
+        rows: rows.map(({ selector, resource_id }) => ({ selector, resource_id })),
+      },
+    }),
   fleet: archive.warehouseFleet,
   incident: archive.warehouseIncident,
-  window: archive.warehouseWindow,
+  incidentWindow: (
+    { connection, resource }: ArchiveScope,
+    { from, until, recorded_before }: ArchiveRange,
+    signal: AbortSignal,
+  ) =>
+    request<WarehouseIncidentView>("/api/archive/incident", signal, {
+      connection,
+      resource,
+      window: { from, until },
+      as_of: recorded_before,
+    }),
+  window: async (
+    connection: WarehouseConnectionRef,
+    query: WarehouseWindowQuery,
+    signal?: AbortSignal,
+    purpose?: WindowPurpose,
+  ) => {
+    const reply = await request<WindowReply>("/api/archive/window", signal, {
+      connection,
+      request: query,
+      purpose,
+    });
+    const page = decodeWindow(reply);
+    if (!page) throw new Error(words.invalidRanking);
+    return page;
+  },
   artifacts: archive.warehouseArtifacts,
   parsePlan: plans.parsePlan,
   diffPlans: plans.diffPlans,
@@ -201,16 +258,20 @@ export type Load<T> =
  * collapse DOM height or jump scroll position to top.
  */
 export function useRead<T>(
-  load: (signal: AbortSignal) => Promise<T>,
-  scopeKey?: string,
+  load: ((signal: AbortSignal) => Promise<T>) | null,
+  scopeKey?: string | object,
 ): Load<T> {
   const [result, setResult] = useState<{
     load: typeof load;
-    scopeKey: string | undefined;
+    scopeKey: typeof scopeKey;
     data: Load<T>;
   } | null>(null);
 
   useEffect(() => {
+    if (!load) {
+      setResult(null);
+      return;
+    }
     const controller = new AbortController();
     load(controller.signal)
       .then((value) => {
@@ -237,12 +298,9 @@ export function useRead<T>(
     return () => controller.abort();
   }, [load, scopeKey]);
 
+  if (!load) return { status: "loading" };
   if (result?.load === load) return result.data;
-  if (
-    scopeKey !== undefined &&
-    result?.scopeKey === scopeKey &&
-    result.data.status === "ready"
-  ) {
+  if (scopeKey !== undefined && result?.scopeKey === scopeKey && result.data.status === "ready") {
     return { status: "ready", value: result.data.value, refreshing: true };
   }
   return { status: "loading" };

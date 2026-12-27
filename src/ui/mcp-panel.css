@@ -1,0 +1,128 @@
+.mcp-modal.tool-dialog .mcp-modal-body {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.mcp-modal .mcp-modal-body > * {
+  flex: none;
+  min-width: 0;
+}
+.mcp-modal .mcp-modal-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mcp-modal .mcp-tabs {
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  background: var(--muted);
+}
+.mcp-modal .mcp-tabs button {
+  flex: 1 1 auto;
+  justify-content: center;
+  min-height: 34px;
+  padding: 6px 9px;
+  white-space: normal;
+}
+.mcp-modal .mcp-endpoint-bar,
+.mcp-modal .mcp-code-head {
+  flex-wrap: wrap;
+}
+.mcp-modal .mcp-endpoint-bar code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mcp-modal .mcp-playground {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.mcp-modal .mcp-playground-actions {
+  align-items: center;
+}
+.mcp-modal :is(.button, .chip) {
+  min-height: 30px;
+  white-space: normal;
+}
+.mcp-modal .mcp-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  min-width: 0;
+}
+.mcp-modal .mcp-picker select {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 34px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--muted);
+  color: var(--ink);
+  font: inherit;
+}
+.mcp-modal .mcp-playground [role="alert"] {
+  color: var(--danger);
+}
+.mcp-modal .mcp-playground p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--subtle);
+}
+.mcp-modal .mcp-available-tools summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--subtle);
+}
+.mcp-modal .mcp-available-tools[open] svg {
+  transform: rotate(90deg);
+}
+.mcp-modal .mcp-available-tools ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 0;
+  list-style: none;
+  padding: 0;
+}
+.mcp-modal .mcp-available-tools code {
+  background: var(--muted);
+  font-size: 12px;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+@media (max-width: 620px) {
+  .mcp-modal.tool-dialog {
+    width: calc(100vw - 16px);
+  }
+  .mcp-modal .mcp-modal-body,
+  .mcp-modal .mcp-modal-head {
+    padding: 12px;
+    gap: 10px;
+  }
+  .mcp-modal .mcp-title-icon {
+    display: none;
+  }
+  .mcp-modal .mcp-tabs button {
+    flex-basis: 45%;
+    font-size: 12px;
+    padding: 5px;
+  }
+  .mcp-modal :is(.chip, .button, .mcp-tabs button) {
+    min-height: 36px;
+  }
+  .mcp-modal .mcp-picker {
+    width: 100%;
+  }
+  .mcp-modal .mcp-picker select {
+    flex: 1;
+  }
+  .mcp-modal .mcp-playground-actions button {
+    flex: 1 1 auto;
+  }
+}

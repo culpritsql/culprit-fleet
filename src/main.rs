@@ -2,11 +2,15 @@ mod access;
 mod archives;
 mod auth;
 mod bookmarks;
+mod browse;
+mod cache;
+mod capacity;
 mod config;
 #[cfg(feature = "local-azure-cli")]
 mod local_azure;
 mod mcp;
 mod metadata;
+mod pages;
 mod session;
 
 use axum::{

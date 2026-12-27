@@ -1,127 +1,163 @@
-import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
-import {
-  Bot,
-  Check,
-  Copy,
-  KeyRound,
-  Play,
-  Terminal,
-  X,
-} from "lucide-react";
-import { api, type Session } from "./api";
+import { useEffect, useRef, useState } from "react";
+import { Bot, Check, ChevronRight, Copy, KeyRound, Play, Terminal, X } from "lucide-react";
+import { api, isDemoMode, type Session } from "./api";
+import { parseRoute } from "./navigation";
+import { ToolDialog } from "./ToolDialog";
+import { w } from "./i18n";
+import "./mcp-panel.css";
 
+type McpProps = { providers: Session["providers"]; archives: string[] };
 type ConfigTab = "claude" | "cursor" | "entra" | "playground";
 
-const MCP_TOOLS = [
-  {
-    name: "list_archives",
-    summary: "Discover authorized scale units, regions & RBAC permissions",
-  },
-  {
-    name: "fleet_overview",
-    summary: "Query degraded DBs, incidents, CPU/Memory & silent collectors",
-  },
-  {
-    name: "investigate_incident",
-    summary: "Inspect root cause, blocking head session, SQL & fix guidance",
-  },
-  {
-    name: "query_database_window",
-    summary: "Read Top SQL, wait intervals, deadlocks & ranked DDL fixes",
-  },
-  {
-    name: "diff_execution_plans",
-    summary: "Parse & diff SQL Server, PostgreSQL or MySQL execution plans",
-  },
+const TOOLS = [
+  "list_archives",
+  "fleet_overview",
+  "investigate_incident",
+  "query_database_window",
+  "diff_execution_plans",
 ];
 
-function CopySnippet({ label, code }: { label: string; code: string }) {
-  const [copied, setCopied] = useState(false);
+function CopyButton({ text, label }: { text: string; label: string }) {
+  const [feedback, setFeedback] = useState<"copied" | "denied" | null>(null);
+  useEffect(() => {
+    if (!feedback) return;
+    const timeout = window.setTimeout(() => setFeedback(null), 2000);
+    return () => window.clearTimeout(timeout);
+  }, [feedback]);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setFeedback("copied");
+    } catch {
+      setFeedback("denied");
+    }
+  }
   return (
-    <div className="mcp-code-box">
-      <div className="mcp-code-head">
-        <span>{label}</span>
-        <button
-          type="button"
-          className="chip"
-          onClick={() => {
-            navigator.clipboard?.writeText(code);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1800);
-          }}
-        >
-          {copied ? <Check size={12} /> : <Copy size={12} />}
-          {copied ? "Copied" : "Copy"}
-        </button>
-      </div>
-      <pre>{code}</pre>
-    </div>
+    <button type="button" className="chip" onClick={copy} aria-live="polite">
+      {feedback === "copied" ? <Check size={12} /> : <Copy size={12} />}
+      {feedback === "copied" ? w.copied : feedback === "denied" ? w.mcpCopyFailed : label}
+    </button>
   );
 }
 
-export function McpButton({
-  providers,
-}: {
-  providers: Session["providers"];
-}) {
+export function McpButton(props: McpProps) {
   const [open, setOpen] = useState(false);
-
   return (
     <>
       <button
         type="button"
         className="top-pill"
-        aria-label="Connect coding agent via MCP"
-        title="Connect coding agents via Model Context Protocol (MCP)"
+        aria-haspopup="dialog"
+        aria-label={w.mcpConnect}
+        title={w.mcpConnect}
         onClick={() => setOpen(true)}
       >
         <Bot size={14} />
         <span className="top-pill-label">MCP</span>
       </button>
-      {open && (
-        <McpModal providers={providers} onClose={() => setOpen(false)} />
-      )}
+      {open && <McpModal {...props} onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-function McpModal({
-  providers,
-  onClose,
-}: {
-  providers: Session["providers"];
-  onClose: () => void;
-}) {
+function McpModal({ providers, archives, onClose }: McpProps & { onClose: () => void }) {
   const [tab, setTab] = useState<ConfigTab>("claude");
-  const [output, setOutput] = useState<string>("");
-  const [running, setRunning] = useState(false);
-  const [copiedEndpoint, setCopiedEndpoint] = useState(false);
+  const [provider, setProvider] = useState(providers[0]?.id);
+  const primaryProvider = providers.find(({ id }) => id === provider);
+  const guides = [
+    { id: "claude", label: "Claude Code", icon: Terminal },
+    { id: "cursor", label: "Cursor & VS Code", icon: Bot },
+    { id: "entra", label: w.mcpAuth, icon: KeyRound },
+    { id: "playground", label: w.mcpTester, icon: Play },
+  ] as const;
+  const endpoint = location.origin + "/mcp";
+  return (
+    <ToolDialog className="mcp-modal" label={w.mcpConnect} onClose={onClose}>
+      <header className="mcp-modal-head">
+        <div className="mcp-modal-title">
+          <span className="mcp-title-icon">
+            <Bot size={18} />
+          </span>
+          <div>
+            <h2>{w.mcpConnect}</h2>
+            {isDemoMode() && <small>{w.mcpDemo}</small>}
+          </div>
+        </div>
+        <button type="button" className="icon-button" aria-label={w.mcpClose} onClick={onClose}>
+          <X size={17} />
+        </button>
+      </header>
+      <div className="mcp-modal-body">
+        <div className="mcp-endpoint-bar">
+          <code>{endpoint}</code>
+          <CopyButton text={endpoint} label={w.mcpCopyEndpoint} />
+        </div>
+        <nav className="drawer-tabs mcp-tabs" aria-label={w.mcpGuides}>
+          {guides.map(({ id, label, icon: Icon }) => (
+            <button
+              type="button"
+              key={id}
+              data-active={id === tab}
+              aria-pressed={id === tab}
+              onClick={() => setTab(id)}
+            >
+              <Icon size={14} />
+              {label}
+            </button>
+          ))}
+        </nav>
+        {tab === "playground" ? (
+          <Tester key={JSON.stringify(archives)} archives={archives} />
+        ) : (
+          <>
+            {providers.length > 1 && tab !== "cursor" && (
+              <label className="mcp-picker">
+                {w.mcpAuth}
+                <select value={provider} onChange={(event) => setProvider(event.target.value)}>
+                  {providers.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <SetupGuide
+              key={JSON.stringify([provider, tab])}
+              primaryProvider={primaryProvider}
+              tab={tab}
+            />
+          </>
+        )}
+        <details className="mcp-available-tools">
+          <summary>
+            <ChevronRight size={14} aria-hidden />
+            {w.mcpTools} · {TOOLS.length}
+          </summary>
+          <ul>
+            {TOOLS.map((tool) => (
+              <li key={tool}>
+                <code>{tool}</code>
+              </li>
+            ))}
+          </ul>
+        </details>
+      </div>
+    </ToolDialog>
+  );
+}
 
-  useEffect(() => {
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [onClose]);
-
-  const origin =
-    typeof window !== "undefined"
-      ? window.location.origin
-      : "https://fleet.example.com";
-  const endpoint = `${origin}/mcp`;
-  const primaryProvider = providers[0];
-  const clientId =
-    primaryProvider?.client_id || "<ENTRA-APP-CLIENT-ID>";
-  const issuer =
-    primaryProvider?.issuer ||
-    "https://login.microsoftonline.com/<TENANT-GUID>/v2.0";
+function SetupGuide({
+  primaryProvider,
+  tab,
+}: {
+  primaryProvider?: Session["providers"][number];
+  tab: Exclude<ConfigTab, "playground">;
+}) {
+  const origin = location.origin;
+  const endpoint = origin + "/mcp";
+  const clientId = primaryProvider?.client_id || "<ENTRA-APP-CLIENT-ID>";
+  const issuer = primaryProvider?.issuer || "https://login.microsoftonline.com/<TENANT-GUID>/v2.0";
 
   const claudeCmd = `# 1. Zero-secret Microsoft Entra ID OAuth 2.1 (auto-discovers /.well-known/oauth-protected-resource)
 claude mcp add --transport http culprit-fleet "${endpoint}"
@@ -157,200 +193,117 @@ export CULPRIT_MCP_TOKEN="$(az account get-access-token \\
   --resource api://${clientId} \\
   --query accessToken -o tsv)"`;
 
-  const runLiveTest = async (
-    method: string,
-    params: Record<string, unknown>,
-  ) => {
-    setRunning(true);
-    try {
-      const res = await api.mcp({
-        jsonrpc: "2.0",
-        id: 1,
-        method,
-        params,
-      });
-      setOutput(JSON.stringify(res, null, 2));
-    } catch (err) {
-      setOutput(err instanceof Error ? err.message : String(err));
-    } finally {
-      setRunning(false);
-    }
+  const guides = {
+    claude: { label: "Claude Code", code: claudeCmd },
+    cursor: { label: ".cursor/mcp.json · .vscode/mcp.json", code: cursorJson },
+    entra: { label: "Microsoft Entra ID", code: entraNotes },
   };
+  const { label, code } = guides[tab];
+  return (
+    <div className="mcp-code-box">
+      <div className="mcp-code-head">
+        <span>{label}</span>
+        <CopyButton text={code} label={w.mcpCopy} />
+      </div>
+      <pre>{code}</pre>
+    </div>
+  );
+}
 
-  return createPortal(
-    <div
-      className="palette-backdrop mcp-backdrop"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div
-        className="mcp-modal panel"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Connect coding agent via MCP"
-      >
-        <header className="mcp-modal-head">
-          <div className="mcp-modal-title">
-            <span className="mcp-title-icon">
-              <Bot size={18} />
-            </span>
-            <div>
-              <h2>Model Context Protocol (MCP) Server</h2>
-              <small>
-                Connect Claude Code, Cursor, or VS Code agents to investigate
-                incidents &amp; execution plans
-              </small>
-            </div>
-          </div>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Close MCP modal"
-            onClick={onClose}
-          >
-            <X size={17} />
-          </button>
-        </header>
+function initialArchive(archives: string[]) {
+  const route = parseRoute();
+  const current = "archive" in route && route.archive;
+  return current && archives.includes(current) ? current : (archives[0] ?? "");
+}
 
-        <div className="mcp-modal-body">
-          <div className="mcp-endpoint-bar">
-            <code>{endpoint}</code>
-            <button
-              type="button"
-              className="chip"
-              onClick={() => {
-                navigator.clipboard?.writeText(endpoint);
-                setCopiedEndpoint(true);
-                setTimeout(() => setCopiedEndpoint(false), 1800);
+type TestOutcome = { kind: "running" } | { kind: "error" | "response"; text: string };
+function Tester({ archives }: Pick<McpProps, "archives">) {
+  const [archive, select] = useState(() => initialArchive(archives));
+  const [output, setOutput] = useState<TestOutcome>();
+  const request = useRef<AbortController | null>(null);
+  const pending = output?.kind === "running";
+  useEffect(() => () => request.current?.abort(), []);
+
+  async function run(method: "tools/list" | "tools/call", params: Record<string, unknown>) {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setOutput({ kind: "running" });
+    try {
+      const result = await api.mcp({ jsonrpc: "2.0", id: 1, method, params }, controller.signal);
+      if (controller.signal.aborted) return;
+      const response = result.result;
+      const failed =
+        result.error ||
+        (response && typeof response === "object" && "isError" in response && response.isError);
+      setOutput({ kind: failed ? "error" : "response", text: JSON.stringify(result, null, 2) });
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setOutput({ kind: "error", text: error instanceof Error ? error.message : w.error });
+      }
+    } finally {
+      request.current = null;
+    }
+  }
+
+  return (
+    <div className="mcp-playground">
+      <div className="mcp-playground-actions">
+        <button
+          type="button"
+          className="button button-accent"
+          disabled={pending}
+          onClick={() => run("tools/list", {})}
+        >
+          <Play size={13} />
+          {w.mcpRun} tools/list
+        </button>
+        <button
+          type="button"
+          className="button"
+          disabled={pending}
+          onClick={() => run("tools/call", { name: "list_archives", arguments: {} })}
+        >
+          <Play size={13} />
+          {w.mcpCall} list_archives
+        </button>
+      </div>
+      {archives.length > 0 && (
+        <div className="mcp-playground-actions">
+          <label className="mcp-picker">
+            {w.archive}
+            <select
+              value={archive}
+              disabled={pending}
+              onChange={(event) => {
+                select(event.target.value);
+                setOutput(undefined);
               }}
             >
-              {copiedEndpoint ? <Check size={12} /> : <Copy size={12} />}
-              {copiedEndpoint ? "Copied URL" : "Copy endpoint"}
-            </button>
-          </div>
-
-          <nav className="drawer-tabs mcp-tabs" aria-label="MCP setup guides">
-            <button
-              type="button"
-              data-active={tab === "claude"}
-              onClick={() => setTab("claude")}
-            >
-              <Terminal size={14} />
-              Claude Code
-            </button>
-            <button
-              type="button"
-              data-active={tab === "cursor"}
-              onClick={() => setTab("cursor")}
-            >
-              <Bot size={14} />
-              Cursor &amp; VS Code
-            </button>
-            <button
-              type="button"
-              data-active={tab === "entra"}
-              onClick={() => setTab("entra")}
-            >
-              <KeyRound size={14} />
-              Entra ID Auth
-            </button>
-            <button
-              type="button"
-              data-active={tab === "playground"}
-              onClick={() => setTab("playground")}
-            >
-              <Play size={14} />
-              Live Tester
-            </button>
-          </nav>
-
-          {tab === "claude" && (
-            <CopySnippet
-              label="Terminal — add Streamable HTTP MCP server"
-              code={claudeCmd}
-            />
-          )}
-
-          {tab === "cursor" && (
-            <CopySnippet
-              label=".cursor/mcp.json or .vscode/mcp.json"
-              code={cursorJson}
-            />
-          )}
-
-          {tab === "entra" && (
-            <CopySnippet
-              label="Microsoft Entra ID App Registration & RFC 9728 Metadata"
-              code={entraNotes}
-            />
-          )}
-
-          {tab === "playground" && (
-            <div className="mcp-playground">
-              <div className="mcp-playground-actions">
-                <button
-                  type="button"
-                  className="button button-accent"
-                  disabled={running}
-                  onClick={() => runLiveTest("tools/list", {})}
-                >
-                  <Play size={13} />
-                  Run tools/list
-                </button>
-                <button
-                  type="button"
-                  className="button"
-                  disabled={running}
-                  onClick={() =>
-                    runLiveTest("tools/call", {
-                      name: "list_archives",
-                      arguments: {},
-                    })
-                  }
-                >
-                  <Play size={13} />
-                  Call list_archives
-                </button>
-                <button
-                  type="button"
-                  className="button"
-                  disabled={running}
-                  onClick={() =>
-                    runLiveTest("tools/call", {
-                      name: "fleet_overview",
-                      arguments: {
-                        archive: "Demo estate",
-                        attention_only: true,
-                      },
-                    })
-                  }
-                >
-                  <Play size={13} />
-                  Call fleet_overview
-                </button>
-              </div>
-              <pre className="mcp-playground-out">
-                {output ||
-                  "// Click a button above to send a live JSON-RPC 2.0 request to POST /mcp"}
-              </pre>
-            </div>
-          )}
-
-          <div className="mcp-tools-section">
-            <h3>Exposed read-only investigation tools (5)</h3>
-            <div className="mcp-tool-list">
-              {MCP_TOOLS.map((t) => (
-                <div key={t.name} className="mcp-tool-chip">
-                  <code>{t.name}</code>
-                  <small>{t.summary}</small>
-                </div>
+              {archives.map((name) => (
+                <option key={name}>{name}</option>
               ))}
-            </div>
-          </div>
+            </select>
+          </label>
+          <button
+            type="button"
+            className="button"
+            disabled={pending || !archives.includes(archive)}
+            onClick={() =>
+              run("tools/call", { name: "fleet_overview", arguments: { archive, attention_only: true } })
+            }
+          >
+            <Play size={13} />
+            {w.mcpCall} fleet_overview
+          </button>
         </div>
-      </div>
-    </div>,
-    document.body,
+      )}
+      {output?.kind === "running" && <p role="status">{w.mcpRunning}</p>}
+      {output && output.kind !== "running" && (
+        <pre className="mcp-playground-out" role={output.kind === "error" ? "alert" : undefined}>
+          {output.text}
+        </pre>
+      )}
+    </div>
   );
 }

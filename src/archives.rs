@@ -1,31 +1,58 @@
-use crate::{access::Access, auth::Failure, config::ArchiveConfig};
+mod dispatch;
+mod operation;
+mod read;
+
+use crate::{
+    access::Access,
+    auth::Failure,
+    browse::{Browser, PagePool},
+    capacity::{ArchiveCapacity, Capacity},
+    config::ArchiveConfig,
+    pages::{self, Reports},
+};
 use axum::{
     Json, Router,
     body::Bytes,
     extract::{DefaultBodyLimit, Path, State},
-    http::{HeaderMap, StatusCode, header},
-    response::{IntoResponse, Response},
+    http::{HeaderMap, StatusCode},
+    response::Response,
     routing::{get, post},
 };
 use culprit_archive_web::{
-    ArchiveApi, EvidenceConfig, HttpResponse, MAX_CONCURRENT_REQUESTS, MAX_HTTP_BODY_BYTES,
-    evidence_runtime,
+    ArchiveApi, EvidenceConfig, MAX_CONCURRENT_REQUESTS, MAX_HTTP_BODY_BYTES, evidence_runtime,
 };
-use culprit_protocol::{
-    PublishedResourceSelector, WarehouseConnectionInfo, WarehouseConnectionRef,
-};
-use serde::Deserialize;
+use culprit_protocol::WarehouseConnectionRef;
+pub(crate) use operation::Operation;
+use serde::Serialize;
 use std::{collections::BTreeMap, sync::Arc};
-use tokio::sync::Semaphore;
-use tokio_util::sync::CancellationToken;
 
 pub(crate) struct Archive {
-    pub(crate) info: WarehouseConnectionInfo,
+    pub(crate) reference: WarehouseConnectionRef,
     reader: ArchiveApi,
+    capacity: ArchiveCapacity,
+    browser: Option<Browser>,
 }
 pub struct ArchiveDirectory {
     pub(crate) archives: BTreeMap<String, Archive>,
-    pub(crate) slots: Semaphore,
+    reports: Reports,
+}
+
+/// One resolver per archive. Browser and evidence clients share a credential
+/// only when configured with the same named profile.
+fn credential_providers() -> culprit_model::Result<culprit_auth::CredentialProfileRegistry> {
+    let aws = culprit_process::ProgramRunner::with_builder(|| {
+        let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+            .map(std::path::PathBuf::from);
+        culprit_process::program::Cli::Aws.command(home.as_deref(), &[])
+    });
+    let providers = culprit_store_registry::builtin_credential_registry(Some(Arc::new(aws)));
+    #[cfg(feature = "local-azure-cli")]
+    let providers = {
+        let mut providers = providers;
+        providers.register(Arc::new(crate::local_azure::LocalAzureCli))?;
+        providers
+    };
+    Ok(providers)
 }
 
 impl ArchiveDirectory {
@@ -33,19 +60,37 @@ impl ArchiveDirectory {
         let mut archives = BTreeMap::new();
         let roster = Arc::new(culprit_portable_roster::builtin_roster());
         let runtime = evidence_runtime(roster.clone());
-        #[cfg(feature = "local-azure-cli")]
-        let runtime =
-            runtime.with_credential_provider(Arc::new(crate::local_azure::LocalAzureCli))?;
+        let providers = credential_providers()?;
+        let requests = Capacity::new(MAX_CONCURRENT_REQUESTS, configs.len());
+        let pages = PagePool::new(configs.len());
         for config in configs {
             let evidence = EvidenceConfig::from_file(&config.evidence_config)?;
             let info = ArchiveApi::connection_info_from_config(&config.name, &evidence, &runtime)?;
-            let service = Arc::new(runtime.evidence(&evidence)?);
-            let reader = ArchiveApi::new(info.clone(), service.clone(), service, roster.clone());
-            archives.insert(config.name.clone(), Archive { info, reader });
+            let credentials = Arc::new(evidence.credentials(&providers)?);
+            let service =
+                Arc::new(runtime.evidence_with_credentials(&evidence, credentials.clone())?);
+            let browser = Browser::open(
+                &evidence,
+                credentials,
+                service.contract(),
+                roster.clone(),
+                pages.for_archive(),
+            )?;
+            let reference = info.reference.clone();
+            let reader = ArchiveApi::new(info, service.clone(), service, roster.clone());
+            archives.insert(
+                config.name.clone(),
+                Archive {
+                    reference,
+                    capacity: requests.for_archive(),
+                    reader,
+                    browser,
+                },
+            );
         }
         Ok(Self {
             archives,
-            slots: Semaphore::new(MAX_CONCURRENT_REQUESTS),
+            reports: Reports::new(),
         })
     }
 }
@@ -68,7 +113,7 @@ impl WebState {
         self.directory
             .archives
             .get(&view.connection.name)
-            .is_some_and(|a| a.info.reference.revision == view.connection.revision)
+            .is_some_and(|a| a.reference.revision == view.connection.revision)
             && access
                 .archives
                 .get(&view.connection.name)
@@ -100,64 +145,35 @@ pub fn routes(
         })
 }
 
+/// The browser only needs an opaque revision and the available read model.
+/// Warehouse locations and credential configuration stay on the server.
+#[derive(Serialize)]
+struct ArchiveEntry {
+    reference: WarehouseConnectionRef,
+    projected: bool,
+}
+
+impl From<&Archive> for ArchiveEntry {
+    fn from(archive: &Archive) -> Self {
+        Self {
+            reference: archive.reference.clone(),
+            projected: archive.browser.is_some(),
+        }
+    }
+}
+
 async fn connections(
     State(state): State<WebState>,
     headers: HeaderMap,
-) -> Result<Json<Vec<WarehouseConnectionInfo>>, Failure> {
+) -> Result<Json<Vec<ArchiveEntry>>, Failure> {
     let access = state.access(&headers)?;
-    Ok(Json(
-        access
-            .archives
-            .keys()
-            .filter_map(|name| state.directory.archives.get(name).map(|a| a.info.clone()))
-            .collect(),
-    ))
-}
-
-#[derive(Deserialize)]
-struct Connection {
-    connection: WarehouseConnectionRef,
-}
-#[derive(Deserialize)]
-struct Resource {
-    resource: PublishedResourceSelector,
-}
-#[derive(Deserialize)]
-struct ResourceRequest {
-    request: Resource,
-}
-
-const DENIED: Failure = (
-    StatusCode::FORBIDDEN,
-    "You do not have access to this archive or resource.",
-);
-const INVALID: Failure = (StatusCode::BAD_REQUEST, "Invalid archive request.");
-
-impl Archive {
-    /// Share request lifetime and cancellation between the HTTP and MCP adapters.
-    pub(crate) async fn post(
-        &self,
-        path: &str,
-        language: Option<&str>,
-        body: &[u8],
-    ) -> HttpResponse {
-        let cancellation = CancellationToken::new();
-        let _cancel_on_drop = cancellation.clone().drop_guard();
-        self.reader
-            .dispatch("POST", path, language, body, &cancellation)
-            .await
-    }
-
-    async fn respond(&self, path: &str, headers: &HeaderMap, body: &[u8]) -> Response {
-        let language = headers.get("x-culprit-lang").and_then(|v| v.to_str().ok());
-        let result = self.post(path, language, body).await;
-        (
-            StatusCode::from_u16(result.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
-            [(header::CONTENT_TYPE, result.content_type)],
-            result.body,
-        )
-            .into_response()
-    }
+    let entries = access
+        .archives
+        .keys()
+        .filter_map(|name| state.directory.archives.get(name))
+        .map(ArchiveEntry::from)
+        .collect();
+    Ok(Json(entries))
 }
 
 async fn read(
@@ -167,69 +183,13 @@ async fn read(
     body: Bytes,
 ) -> Result<Response, Failure> {
     let access = state.access(&headers)?;
-    let (operation, upstream) = match operation.as_str() {
-        "fleet" => ("fleet", "fleet"),
-        "incident" => ("incident", "incident"),
-        "window" => ("window", "window"),
-        "artifacts" => ("artifacts", "artifacts"),
-        "export" => ("export", "artifacts"),
-        _ => return Err((StatusCode::NOT_FOUND, "Unknown archive route.")),
-    };
-    let _slot = state
+    let operation = Operation::from_path(&operation)?;
+    let archive = operation.admit(&state, access, &body).await?;
+    let language = headers.get("x-culprit-lang").and_then(|v| v.to_str().ok());
+    state
         .directory
-        .slots
-        .try_acquire()
-        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "Archive is busy."))?;
-    let envelope = serde_json::from_slice::<Connection>(&body);
-    let archive_name = envelope.as_ref().ok().map(|e| &e.connection.name);
-    let archive = archive_name.and_then(|name| state.directory.archives.get(name));
-    let grant = archive_name.and_then(|name| access.archives.get(name));
-    let selected = match operation {
-        "fleet" => None,
-        "incident" => serde_json::from_slice::<Resource>(&body)
-            .ok()
-            .map(|r| r.resource),
-        _ => serde_json::from_slice::<ResourceRequest>(&body)
-            .ok()
-            .map(|r| r.request.resource),
-    };
-    let allowed = match (grant, selected.as_ref()) {
-        (Some(grant), _) if operation == "fleet" => grant.view_fleet,
-        (Some(grant), Some(resource)) if operation == "export" => grant.may_export(resource),
-        (Some(grant), Some(resource)) => grant.may_inspect(resource),
-        _ => false,
-    };
-    if let Some(store) = &state.metadata {
-        store
-            .audit(
-                access.actor.clone(),
-                operation,
-                archive.map(|a| a.info.reference.name.clone()),
-                selected.as_ref().filter(|r| r.validate().is_ok()).cloned(),
-                if allowed { "allowed" } else { "denied" },
-            )
-            .await
-            .map_err(crate::bookmarks::storage_error)?;
-    }
-    if !allowed {
-        if envelope.is_err()
-            && operation != "fleet"
-            && !access
-                .archives
-                .values()
-                .any(|grant| grant.has_inspection_grant())
-        {
-            return Err(DENIED);
-        }
-        if envelope.is_err() || (grant.is_some() && operation != "fleet" && selected.is_none()) {
-            return Err(INVALID);
-        }
-        return Err(DENIED);
-    }
-    let archive = archive.ok_or(DENIED)?;
-    Ok(archive
-        .respond(&format!("/api/archive/{upstream}"), &headers, &body)
-        .await)
+        .read(archive, operation, language, &body)
+        .await
 }
 
 async fn plan_operation(
@@ -245,20 +205,10 @@ async fn plan_operation(
     ) {
         return Err((StatusCode::NOT_FOUND, "Unknown plan route."));
     }
-    if !access
-        .archives
-        .values()
-        .any(|grant| grant.has_inspection_grant())
-    {
-        return Err(DENIED);
-    }
-    let _slot = state
-        .directory
-        .slots
-        .try_acquire()
-        .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "Archive is busy."))?;
-    let archive = state.directory.archives.values().next().ok_or(DENIED)?;
-    Ok(archive
-        .respond(&format!("/api/plans/{operation}"), &headers, &body)
-        .await)
+    let archive = state.plan_reader(&access)?;
+    let language = headers.get("x-culprit-lang").and_then(|v| v.to_str().ok());
+    let reply = archive
+        .verified(&format!("/api/plans/{operation}"), language, &body)
+        .await?;
+    Ok(pages::respond(reply))
 }

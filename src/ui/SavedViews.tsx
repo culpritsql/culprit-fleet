@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Bookmark as BookmarkIcon, ChevronDown, Trash2 } from "lucide-react";
 import { api, useRead, type SavedView } from "./api";
 import { investigationUrl, putRange, spaClick } from "./navigation";
-import { StateMessage } from "./shared";
+import { stamp } from "./shared";
+import "./saved-views.css";
 import { w } from "./i18n";
 
 function href(view: SavedView) {
@@ -34,7 +35,16 @@ function Bookmarks({
   const [title, setTitle] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const busy = pending || (result.status === "ready" && result.refreshing);
+  const views: Record<SavedView["view"], string> = {
+    incident: w.progress,
+    resources: w.resourcesTab,
+    workload: w.workload,
+    schema: w.schema,
+    timeline: w.timeline,
+  };
   async function change(action: () => Promise<void>) {
+    if (busy) return;
     setPending(true);
     setError("");
     try {
@@ -47,11 +57,12 @@ function Bookmarks({
     }
   }
   return (
-    <div className="saved-menu panel">
+    <div className="saved-menu panel" aria-busy={busy || result.status === "loading"}>
       {selected && (
         <form
           onSubmit={(event) => {
             event.preventDefault();
+            if (!title.trim()) return;
             void change(async () => {
               await api.save({ ...selected, title: title.trim() });
               setTitle("");
@@ -62,16 +73,14 @@ function Bookmarks({
             {w.saveTitle}
             <input
               value={title}
-              placeholder="e.g. Checkout lock regression"
+              disabled={pending}
+              autoComplete="off"
               onChange={(event) => setTitle(event.target.value)}
               required
               maxLength={120}
             />
           </label>
-          <button
-            className="button button-accent"
-            disabled={pending || !title.trim()}
-          >
+          <button className="button button-accent" disabled={busy || !title.trim()}>
             {w.save}
           </button>
         </form>
@@ -93,13 +102,18 @@ function Bookmarks({
                 >
                   <strong>{item.title}</strong>
                   <small>
-                    {item.connection.name} · {item.view}
+                    {item.connection.name} · {views[item.view]}
+                  </small>
+                  <small>
+                    <time dateTime={item.bounds?.until ?? item.around}>
+                      {stamp(item.bounds?.until ?? item.around)}
+                    </time>
                   </small>
                 </a>
                 <button
                   type="button"
                   className="icon-button"
-                  disabled={pending}
+                  disabled={busy}
                   aria-label={w.remove + " " + item.title}
                   onClick={() => void change(() => api.remove(item.id))}
                 >
@@ -109,35 +123,34 @@ function Bookmarks({
             ))
           )}
         </ul>
+      ) : result.status === "error" ? (
+        <div className="saved-error">
+          <p role="alert">{result.message}</p>
+          <button type="button" className="chip" onClick={() => refresh((v) => v + 1)}>
+            {w.retry}
+          </button>
+        </div>
       ) : (
-        <StateMessage
-          error={result.status === "error" ? result.message : undefined}
-        />
+        <p role="status">{w.loading}</p>
       )}
     </div>
   );
 }
 
-export function SavedViews({
-  selected,
-}: {
-  selected: Omit<SavedView, "title"> | null;
-}) {
+export function SavedViews({ selected }: { selected: Omit<SavedView, "title"> | null }) {
   const [open, setOpen] = useState(false);
   const detailsRef = useRef<HTMLDetailsElement>(null);
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
-      if (
-        detailsRef.current?.open &&
-        !detailsRef.current.contains(e.target as Node)
-      ) {
+      if (detailsRef.current?.open && !detailsRef.current.contains(e.target as Node)) {
         detailsRef.current.open = false;
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && detailsRef.current?.open) {
+      if (e.key === "Escape" && detailsRef.current?.open && !document.querySelector("dialog[open]")) {
         detailsRef.current.open = false;
+        detailsRef.current.querySelector("summary")?.focus({ preventScroll: true });
       }
     };
     document.addEventListener("mousedown", onDown);
@@ -149,11 +162,7 @@ export function SavedViews({
   }, []);
 
   return (
-    <details
-      className="saved"
-      ref={detailsRef}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
+    <details className="saved" ref={detailsRef} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>
         <BookmarkIcon size={14} />
         <span>{w.savedViews}</span>

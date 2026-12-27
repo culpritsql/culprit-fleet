@@ -1,0 +1,16 @@
+.error-boundary-card .error-boundary-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.error-boundary-card .error-boundary-head svg {
+  flex: none;
+  color: var(--danger);
+}
+.error-boundary-card .error-boundary-head h2 {
+  font-size: 16px;
+}
+.error-boundary-card[role="alert"] {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
