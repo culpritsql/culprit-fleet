@@ -190,7 +190,7 @@
   "regionCol": "Регион",
   "openCol": "Открыть",
   "ongoingIncident": "ТЕКУЩИЙ ИНЦИДЕНТ",
-  "recoveredRetained": "ВОССТАНОВЛЕНО · ПЕРВОПРИЧИНА СОХРАНЕНА",
+  "recovered": "ВОССТАНОВЛЕНО",
   "healthyNoIncidents": "В НОРМЕ · НЕТ АКТИВНЫХ ИНЦИДЕНТОВ",
   "showcaseScenarios": "Демонстрационные сценарии",
   "navigation": "Навигация",

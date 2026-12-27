@@ -33,6 +33,9 @@ impl ArchiveDirectory {
         let mut archives = BTreeMap::new();
         let roster = Arc::new(culprit_portable_roster::builtin_roster());
         let runtime = evidence_runtime(roster.clone());
+        #[cfg(feature = "local-azure-cli")]
+        let runtime =
+            runtime.with_credential_provider(Arc::new(crate::local_azure::LocalAzureCli))?;
         for config in configs {
             let evidence = EvidenceConfig::from_file(&config.evidence_config)?;
             let info = ArchiveApi::connection_info_from_config(&config.name, &evidence, &runtime)?;

@@ -21,8 +21,8 @@ jobs:
           helm lint charts/culprit-fleet --set image=local/culprit-fleet:test --set config.existingConfigMap=workspace
           helm template checks charts/culprit-fleet --set image=local/culprit-fleet:test --set config.existingConfigMap=workspace --set ingress.enabled=true --set ingress.host=test.example > /dev/null
       - run: cargo fmt --check
-      - run: cargo test --locked
-      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked --features local-azure-cli
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - run: cargo build --locked
       - run: bun install --frozen-lockfile && bun run build
       - run: bunx playwright install --with-deps chromium --only-shell

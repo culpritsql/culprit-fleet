@@ -55,6 +55,8 @@ Full collector setup, sink schemas, and database least-privilege grants: **[culp
 
 ## 2. Deploy Culprit Fleet
 
+Fleet 0.7.4 reads the Collector 0.7.4 archive contract. The reader needs both the warehouse and the matching recovery prefix. For interactive development, [run Fleet on loopback with Azure CLI](docs/development.md#local-azure-archive).
+
 Point `culprit-fleet` at your published archive(s) and OIDC provider ([config/web.example.json](config/web.example.json)) and deploy with one Helm command:
 
 ```sh
@@ -77,6 +79,10 @@ docker run --rm -p 127.0.0.1:8080:8080 \
 ```
 
 Full configuration for Microsoft Entra ID / OIDC role mapping, per-database grants, ClickHouse/ADX credentials, and Ingress TLS: **[docs/self-hosting.md](docs/self-hosting.md)**.
+
+### Read an investigation
+
+Open the database and select an incident or a published finding. The investigation shows who waited, what the database observed and how strongly that evidence links a statement to the problem. A head blocker can be known while the statement that acquired the lock is unknown. A deadlock can involve several participants. Follow the evidence links to inspect each original. An execution plan link requires an unambiguous match in the selected workload.
 
 ### Find expensive queries and plans
 

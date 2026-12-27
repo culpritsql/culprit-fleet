@@ -2,6 +2,6 @@ apiVersion: v2
 name: culprit-fleet
 description: Self-hosted Culprit database fleet command center, archive reader, and MCP server
 type: application
-version: 0.1.0
-appVersion: "0.1.0"
+version: 0.7.4
+appVersion: "0.7.4"
 home: https://github.com/culpritsql/culprit-fleet

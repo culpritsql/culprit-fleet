@@ -190,7 +190,7 @@
   "regionCol": "Region",
   "openCol": "Öffnen",
   "ongoingIncident": "LAUFENDER VORFALL",
-  "recoveredRetained": "ERHOLT · URSACHE AUFBEWAHRT",
+  "recovered": "ERHOLT",
   "healthyNoIncidents": "GESUND · KEINE AKTIVEN VORFÄLLE",
   "showcaseScenarios": "Beispielszenarien",
   "navigation": "Navigation",

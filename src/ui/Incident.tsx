@@ -10,6 +10,8 @@ import {
 import type { Engine } from "../../vendor/culprit/app/src/gen/Engine";
 import type { WarehouseFleetRow } from "../../vendor/culprit/app/src/gen/WarehouseFleetRow";
 import type { WarehouseIncidentView } from "../../vendor/culprit/app/src/gen/WarehouseIncidentView";
+import { attribution } from "./caseFacts";
+import { engineResources } from "./engineResources";
 import type { WarehouseWindowReport } from "../../vendor/culprit/app/src/gen/WarehouseWindowReport";
 import {
   api,
@@ -72,16 +74,17 @@ export interface KnownDatabaseMeta {
 
 function SituationBanner({
   view,
+  incidents,
   windowReport,
   knownMeta,
 }: {
   view: WarehouseIncidentView;
+  incidents: WarehouseIncidentView["report"]["incidents"];
   windowReport: WarehouseWindowReport | null;
   knownMeta?: KnownDatabaseMeta | null;
 }) {
   useLocale();
   const { report } = view;
-  const incidents = report.incidents;
   const activeCases = incidents.filter((i) => i.entry.lifecycle === "active");
   const resolvedCases = incidents.filter(
     (i) => i.entry.lifecycle === "resolved",
@@ -92,14 +95,6 @@ function SituationBanner({
   const latestSample = windowReport?.telemetry?.resources
     .flatMap((r) => r.samples)
     .at(-1);
-  const latestBlocking = windowReport?.telemetry?.activity
-    .map((a) => a.blocking)
-    .filter((b): b is NonNullable<typeof b> => Boolean(b))
-    .at(-1);
-  const headChain = latestBlocking?.blocking?.chains[0];
-  const deadlocks = windowReport?.telemetry?.deadlocks ?? [];
-  const latestRep = windowReport?.telemetry?.replication?.at(-1)?.report;
-
   if (isStale) {
     const lastCapture = knownMeta?.latestCollectedUntil ?? report.until;
     return (
@@ -157,13 +152,7 @@ function SituationBanner({
             <span>
               Started {startedAge || stamp(primary.entry.first_seen_at)}
               {spanMs > 0 ? ` · active for ${formatDurationMs(spanMs)}` : ""}
-              {headChain
-                ? ` · ${headChain.waiters} blocked behind Session ${headChain.head}${headChain.tree.context?.application ? ` (${headChain.tree.context.application})` : ""}`
-                : deadlocks.length > 0
-                  ? ` · ${deadlocks.length} deadlock cycles captured`
-                  : latestRep
-                    ? ` · ${latestRep.summary}`
-                    : ""}
+              {activeCases.length === 1 && ` · ${attribution[primary.case.status]}`}
             </span>
           </div>
         </div>
@@ -204,7 +193,7 @@ function SituationBanner({
         <div className="situation-main">
           <span className="situation-pill pill-recovered">
             <CheckCircle2 size={13} />
-            {w.recoveredRetained}
+            {w.recovered}
           </span>
           <div className="situation-copy">
             <strong>
@@ -212,9 +201,7 @@ function SituationBanner({
               {spanMs > 0 ? ` · lasted ${formatDurationMs(spanMs)}` : ""}
             </strong>
             <span>
-              {headChain
-                ? `Peak impact: ${headChain.waiters} sessions blocked (${formatDurationMs(headChain.longest_wait_ms ?? 0)} max wait) behind ${headChain.tree.context?.application ?? `Session ${headChain.head}`}`
-                : "Immediate contention drained — causal chain and code remediation preserved below."}
+              {latest.case.headline?.text ?? attribution[latest.case.status]}
             </span>
           </div>
         </div>
@@ -258,7 +245,7 @@ function Cases({
     .at(-1);
   const latestActivity = windowReport?.telemetry?.activity?.at(-1);
   const latestStorage =
-    windowReport?.telemetry?.storage?.at(-1)?.report.file_summary;
+    engineResources(windowReport?.telemetry).latestStorage?.file_summary;
   const latestRep = windowReport?.telemetry?.replication?.at(-1)?.report;
   const autoShowPublished = cases.length === 0 && !revisionId;
   const showPublished = published || autoShowPublished;
@@ -272,6 +259,7 @@ function Cases({
     <>
       <SituationBanner
         view={view}
+        incidents={cases}
         windowReport={windowReport}
         knownMeta={knownMeta}
       />

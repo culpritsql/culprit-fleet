@@ -1,3 +1,6 @@
+import type { DerivedCase, Participant } from "./archiveTypes";
+import type { DerivedStatement } from "../../vendor/culprit/app/src/gen/DerivedStatement";
+import type { DiagnosticCaptureRef } from "../../vendor/culprit/app/src/gen/DiagnosticCaptureRef";
 import type { BlockingReport, Changes, CollectedQueryWindowAnalysis, CompletedSpillEntry, CompletedSpillReport, JobExecutionEvent, MemoryClerkReport, PlanVariant, QueryStat, StorageReport, WindowOriginal, Workload } from "./archiveTypes";
 import sampleReportJson from "../../vendor/culprit/fixtures/demo/mssql-demo.report.json" with { type: "json" };
 import { partial, fromRust } from "../../vendor/culprit/app/src/test/fixtures";
@@ -9,7 +12,6 @@ import type { Engine } from "../../vendor/culprit/app/src/gen/Engine";
 import type { Finding } from "../../vendor/culprit/app/src/gen/Finding";
 import type { MemoryParticipantExplanation } from "../../vendor/culprit/app/src/gen/MemoryParticipantExplanation";
 import type { MemoryParticipantsReport } from "../../vendor/culprit/app/src/gen/MemoryParticipantsReport";
-import type { NodeResources } from "../../vendor/culprit/app/src/gen/NodeResources";
 import type { Plan } from "../../vendor/culprit/app/src/gen/Plan";
 import type { PlanChange } from "../../vendor/culprit/app/src/gen/PlanChange";
 import type { PlanDiff } from "../../vendor/culprit/app/src/gen/PlanDiff";
@@ -343,7 +345,95 @@ export const rows: WarehouseFleetRow[] = seeds.map((seed, i) => {
   };
 });
 
+const checkoutUpdate = workload.queries.find((q) => q.id === "138")!;
+checkoutUpdate.native_identity = { query_id: checkoutUpdate.id, qualifiers: {} };
+
+type DemoCause = "blocking" | "lag" | "deadlock";
+
+function demoCase(
+  template: DerivedCase,
+  kind: DemoCause,
+  at: string,
+  sql: string,
+  mechanism: string,
+  reason: string,
+): DerivedCase {
+  const when = { kind: "look" as const, at };
+  const relations = [{ when, request: null, transaction: null, held: null }];
+  const original = template.participants.entries[0]!.evidence[0]!;
+  const session = (
+    id: string,
+    application: string,
+    role: Participant["roles"][number]["roles"][number],
+    row: number,
+  ): Participant => {
+    const data = { session: { id, generation: at }, request: null, transaction: null };
+    return {
+      id, actor: { kind: "activity", data }, roles: [{ when, roles: [role] }],
+      client: { application, user: null, host: null },
+      client_library: null, client_process_id: null, unseen: null,
+      statements: [], sightings: [], narrowed: [], unproven: [],
+      evidence: [{ ...original, native_key: { kind: "activity", data }, row_ordinal: row }],
+    };
+  };
+  const statement = (text: string): DerivedStatement => ({
+    sql: { state: "available", text, sha256: "withheld", redaction_version: 1 },
+    identity: null, query_hash: null, code: null, history_name: null, object: null,
+    observed_at: at, history: null,
+  });
+  const participants: DerivedCase["participants"] = { ...template.participants, entries: [], edges: [] };
+  const edge = template.participants.edges[0]!;
+  if (kind === "blocking") {
+    const owner = session("84", "payment-worker", "head-blocker", 0);
+    const waiter = session("112", "checkout-api", "affected", 1);
+    waiter.statements.push({
+      kind: "suffered",
+      statement: {
+        ...statement(sql),
+        history: { kind: "exact", query: checkoutUpdate.native_identity!, plans: [], evidence: waiter.evidence },
+      },
+    });
+    participants.entries.push(owner, waiter);
+    participants.edges.push({
+      ...edge, observed_at: at, waiter: waiter.id, blocker: { kind: "participant", id: owner.id },
+      index: "pk_orders", elapsed_ms: "42100", evidence: waiter.evidence,
+    });
+  } else if (kind === "deadlock") {
+    const reader = session("73", "ledger-api", "ended", 0);
+    const writer = session("61", "settlement-worker", "holder", 1);
+    reader.statements.push({ kind: "in-ring", statement: statement(sql), relations });
+    writer.statements.push({
+      kind: "in-ring", relations,
+      statement: statement("UPDATE dbo.ledger_entries SET amount_cents = @amount WHERE id = @id"),
+    });
+    participants.entries.push(reader, writer);
+    const pair = { ...edge, basis: "deadlock-report" as const, observed_at: at, elapsed_ms: null, object: "dbo.ledger_entries" };
+    participants.edges.push(
+      { ...pair, waiter: reader.id, blocker: { kind: "participant", id: writer.id }, wait_type: "LCK_M_S", mode: "S", index: "pk_ledger_entries", evidence: reader.evidence },
+      { ...pair, waiter: writer.id, blocker: { kind: "participant", id: reader.id }, wait_type: "LCK_M_X", mode: "X", index: "ix_ledger_account", evidence: writer.evidence },
+    );
+  } else {
+    const writer = session("18764", "fulfillment", "contributor", 0);
+    writer.statements.push({
+      kind: "supported", statement: statement(sql), support: [{ why: { kind: "writes-log" }, relations }],
+    });
+    participants.entries.push(writer, session("19402", "analytics", "holder", 1));
+  }
+  return {
+    ...template, participants,
+    status: kind === "deadlock" ? "ring" : kind === "lag" ? "candidates-only" : "actor-only",
+    headline: { text: reason },
+    claims: [{ kind: "observed", text: { text: mechanism } }],
+    confidence: { level: kind === "lag" ? "medium" : "high", reasons: [] },
+    impact: {
+      ...template.impact,
+      waiting: kind === "blocking" ? { observed_at: at, requests: 3, at_least: false, longest_ms: "42100" } : null,
+    },
+  };
+}
+
 function buildIncidentCase(opts: {
+  kind: DemoCause;
   database: string;
   dbName: string;
   env: string;
@@ -389,12 +479,10 @@ function buildIncidentCase(opts: {
   episode.display.database_name = opts.dbName;
   episode.display.environment = opts.env;
   episode.victim_summary = opts.victimSummary;
-  episode.mechanism = opts.mechanism;
-  const waiter = episode.affected_queries[0]!;
-  if (waiter.sql.state === "available") waiter.sql.text = opts.sql;
-  episode.candidate_queries = [];
-  episode.culprit_queries[0]!.causal_role!.explanation.text =
-    opts.ownerExplanation;
+  episode.engine = opts.kind === "lag" ? "postgres" : "mssql";
+  episode.case = demoCase(
+    episode.case, opts.kind, episode.entry.last_seen_at, opts.sql, opts.mechanism, opts.ownerExplanation,
+  );
   episode.developer_action = opts.action;
   episode.verification = opts.verify;
   base.analysis_limitations = [];
@@ -402,6 +490,7 @@ function buildIncidentCase(opts: {
 }
 
 export const view: WarehouseIncidentView = buildIncidentCase({
+  kind: "blocking",
   database: resource.database,
   dbName: "Checkout",
   env: "Production",
@@ -411,7 +500,7 @@ export const view: WarehouseIncidentView = buildIncidentCase({
     "Checkout writes waited for 42 seconds while a session held an exclusive lock on shop.orders.",
   mechanism:
     "The wait chain linked 3 blocked checkout writers directly to Session 84 (payment-worker). Session 84 acquired LCK_M_X on pk_orders and went idle in transaction while awaiting an external HTTP webhook.",
-  sql: "UPDATE checkout.orders SET status = @status WHERE id = @order_id",
+  sql: checkoutUpdate.text,
   ownerExplanation:
     "Session 84 owned the blocking X key lock for 42.8 s. Its earlier statement executed before the captured activity sample.",
   action:
@@ -441,6 +530,7 @@ export const view: WarehouseIncidentView = buildIncidentCase({
 });
 
 const ordersIncident: WarehouseIncidentView = buildIncidentCase({
+  kind: "lag",
   database: "1".repeat(64),
   dbName: "Orders",
   env: "Production",
@@ -474,6 +564,7 @@ const ordersIncident: WarehouseIncidentView = buildIncidentCase({
 });
 
 const ledgerIncident: WarehouseIncidentView = buildIncidentCase({
+  kind: "deadlock",
   database: "2".repeat(64),
   dbName: "Ledger",
   env: "Production",
@@ -657,6 +748,134 @@ export function incidentForResource(
   empty.report.discovery_complete = true;
   void rowMeta;
   return empty;
+}
+
+function demoEngineReports(
+  row: WarehouseFleetRow,
+  original: DiagnosticCaptureRef,
+  untilIso: string,
+): WindowTelemetry["engine_reports"] {
+  if (row.engine !== "mssql") return [];
+  const dbId = row.selector.database;
+  const capture = {
+    original,
+    native_clock: { kind: "observation" as const, from: untilIso, until: untilIso },
+    read_complete: true,
+  };
+  const storage = partial<StorageReport>({
+    title: "SQL Server database & tempdb file capacity",
+    summary: "4 PRIMARY data files (82.5% full), 1 transaction log file, and shared tempdb version store observed.",
+    limitations: [],
+    file_summary: {
+      database: row.database_name,
+      source: "sys.database_files",
+      source_state: "collected",
+      observed_at: untilIso,
+      native_database_id: "7",
+      data_file_count: 4,
+      log_file_count: 1,
+      other_file_count: 0,
+      data_allocated_bytes: String(192 * 1024 ** 3),
+      data_used_bytes: String(Math.round(158.4 * 1024 ** 3)),
+      log_catalog_allocated_bytes: String(32 * 1024 ** 3),
+      title: "Selected database file census",
+      summary: "4 rowstore data files · 1 transaction log file",
+      fields: [
+        {
+          key: "log_reuse_wait",
+          label: "Log reuse wait",
+          value:
+            dbId === resource.database
+              ? "ACTIVE_TRANSACTION"
+              : "LOG_BACKUP",
+        },
+        {
+          key: "autogrow",
+          label: "Autogrowth",
+          value: "+512 MiB (unlimited)",
+        },
+      ],
+      limitations: [],
+    },
+    entries: [
+      {
+        source: "sys.database_files",
+        observation_key: "primary-fg",
+        scope: "database",
+        title: "PRIMARY filegroup (checkout_data01..04.mdf)",
+        explanation:
+          "Balanced 4-file layout across NVMe volumes; 33.6 GiB free headroom before next 512 MiB autogrow.",
+        fields: [
+          { key: "used", label: "Used", value: "158.4 GiB" },
+          { key: "allocated", label: "Allocated", value: "192.0 GiB" },
+          { key: "growth", label: "Autogrow", value: "512 MiB" },
+        ],
+      },
+      {
+        source: "sys.dm_db_file_space_usage",
+        observation_key: "tempdb-vs",
+        scope: "server",
+        title: "Shared tempdb space & version store",
+        explanation:
+          dbId === resource.database
+            ? "Open transaction in Session 84 pinned 4.8 GiB in the row version store for 42.8 seconds."
+            : "Tempdb user, internal, and version-store allocations are within normal bounds.",
+        fields: [
+          {
+            key: "version_store",
+            label: "Version store",
+            value: dbId === resource.database ? "4.8 GiB" : "310 MiB",
+          },
+          {
+            key: "internal_objects",
+            label: "Internal sort/hash",
+            value: "1.9 GiB",
+          },
+          { key: "total", label: "Tempdb total", value: "64.0 GiB" },
+        ],
+      },
+    ],
+  });
+  const clerks = partial<MemoryClerkReport>({
+    header: {
+      title: { text: "SQL Server memory clerks (sys.dm_os_memory_clerks)" },
+      limitations: [],
+      observed_rows: 4,
+    },
+    body: {
+      summary: { text: "Top memory consumers captured from engine allocator counters" },
+      entries: [
+        demoClerk({
+          type: "MEMORYCLERK_SQLBUFFERPOOL",
+          name: "Buffer Pool (data & index pages)",
+          explanation: "Primary rowstore page cache across NUMA node 0.",
+          kib: "40265318",
+        }),
+        demoClerk({
+          type: "CACHESTORE_SQLCP",
+          name: "Ad-hoc & prepared SQL plan cache",
+          explanation: "Single-use unparameterized query plans consuming 4.2 GiB of plan cache.",
+          kib: "4404019",
+        }),
+        demoClerk({
+          type: "MEMORYCLERK_SQLQUERYEXEC",
+          name: "Query execution sort & hash workspace",
+          explanation: "Active sort/hash workspace reservations across concurrent requests.",
+          kib: "3250585",
+        }),
+        demoClerk({
+          type: "OBJECTSTORE_LOCK_MANAGER",
+          name: "Lock manager blocks & owners",
+          explanation: dbId === resource.database ? "Elevated lock block count held during Session 84 checkout lock chain." : "Baseline key and page lock structures.",
+          kib: dbId === resource.database ? "1468006" : "393216",
+        }),
+      ],
+    },
+  });
+  return [
+    { ...capture, report: { engine: "mssql", report: { kind: "storage", body: storage } } },
+    { ...capture, report: { engine: "mssql", report: { kind: "memory_clerks", body: clerks } } },
+  ];
 }
 
 function buildWindowTelemetry(
@@ -1053,269 +1272,7 @@ function buildWindowTelemetry(
                 }),
       },
     ],
-    node_resources: [
-      partial<NodeResources>({
-        nodes: [
-          {
-            node:
-              rowMeta.engine === "postgres"
-                ? `${rowMeta.shared_group?.label ?? rowMeta.connection_alias}-writer-az1`
-                : rowMeta.engine === "mysql"
-                  ? `${rowMeta.connection_alias}-primary-01`
-                  : "sql-commerce-node-01",
-            available: true,
-            cpu_user_fraction: (rowMeta.telemetry?.cpu_pct ?? 35) / 100,
-            cpu_system_fraction: 0.08,
-            host_memory_total_bytes: 68_719_476_736,
-            host_memory_available_bytes: isAnalytics
-              ? 8_246_337_208
-              : 22_548_578_304,
-            host_memory_free_bytes: 4_294_967_296,
-            process_memory: null,
-          },
-        ],
-      }),
-    ],
-    storage: [
-      {
-        original: capRef,
-        native_clock: { kind: "observation", from: untilIso, until: untilIso },
-        read_complete: true,
-        report: partial<StorageReport>({
-          title:
-            rowMeta.engine === "mssql"
-              ? "SQL Server database & tempdb file capacity"
-              : rowMeta.engine === "postgres"
-                ? "PostgreSQL tablespace & WAL directory usage"
-                : "InnoDB tablespace & temporary file capacity",
-          summary:
-            rowMeta.engine === "mssql"
-              ? "4 PRIMARY data files (82.5% full), 1 transaction log file, and shared tempdb version store observed."
-              : rowMeta.engine === "postgres"
-                ? "pg_default tablespace (79.1% used) and pg_wal segment retention observed."
-                : "InnoDB file-per-table data (92.7% used) and ibtmp1 temporary tablespace observed.",
-          limitations: [],
-          file_summary:
-            rowMeta.engine === "mssql"
-              ? {
-                  database: rowMeta.database_name,
-                  source: "sys.database_files",
-                  source_state: "collected",
-                  observed_at: untilIso,
-                  native_database_id: "7",
-                  data_file_count: 4,
-                  log_file_count: 1,
-                  other_file_count: 0,
-                  data_allocated_bytes: String(192 * 1024 ** 3),
-                  data_used_bytes: String(Math.round(158.4 * 1024 ** 3)),
-                  log_catalog_allocated_bytes: String(32 * 1024 ** 3),
-                  title: "Selected database file census",
-                  summary: "4 rowstore data files · 1 transaction log file",
-                  fields: [
-                    {
-                      key: "log_reuse_wait",
-                      label: "Log reuse wait",
-                      value:
-                        dbId === resource.database
-                          ? "ACTIVE_TRANSACTION"
-                          : "LOG_BACKUP",
-                    },
-                    {
-                      key: "autogrow",
-                      label: "Autogrowth",
-                      value: "+512 MiB (unlimited)",
-                    },
-                  ],
-                  limitations: [],
-                }
-              : {
-                  database: rowMeta.database_name,
-                  source:
-                    rowMeta.engine === "postgres"
-                      ? "pg_database_size"
-                      : "information_schema.files",
-                  source_state: "collected",
-                  observed_at: untilIso,
-                  native_database_id: null,
-                  data_file_count: rowMeta.engine === "postgres" ? 1 : 6,
-                  log_file_count: 1,
-                  other_file_count: 0,
-                  data_allocated_bytes: String(
-                    (isAnalytics ? 420 : 312) * 1024 ** 3,
-                  ),
-                  data_used_bytes: String(
-                    Math.round((isAnalytics ? 389.2 : 246.8) * 1024 ** 3),
-                  ),
-                  log_catalog_allocated_bytes: String(
-                    Math.round((isOrders ? 14.2 : 8.4) * 1024 ** 3),
-                  ),
-                  title: "Database storage summary",
-                  summary: "Complete storage catalog snapshot",
-                  fields: [
-                    {
-                      key: "wal_or_redo",
-                      label:
-                        rowMeta.engine === "postgres"
-                          ? "Retained WAL"
-                          : "Redo / Undo space",
-                      value: isOrders ? "14.2 GiB (slot lag)" : "8.4 GiB",
-                    },
-                  ],
-                  limitations: [],
-                },
-          entries:
-            rowMeta.engine === "mssql"
-              ? [
-                  {
-                    source: "sys.database_files",
-                    observation_key: "primary-fg",
-                    scope: "database",
-                    title: "PRIMARY filegroup (checkout_data01..04.mdf)",
-                    explanation:
-                      "Balanced 4-file layout across NVMe volumes; 33.6 GiB free headroom before next 512 MiB autogrow.",
-                    fields: [
-                      { key: "used", label: "Used", value: "158.4 GiB" },
-                      { key: "allocated", label: "Allocated", value: "192.0 GiB" },
-                      { key: "growth", label: "Autogrow", value: "512 MiB" },
-                    ],
-                  },
-                  {
-                    source: "sys.dm_db_file_space_usage",
-                    observation_key: "tempdb-vs",
-                    scope: "server",
-                    title: "Shared tempdb space & version store",
-                    explanation:
-                      dbId === resource.database
-                        ? "Open transaction in Session 84 pinned 4.8 GiB in the row version store for 42.8 seconds."
-                        : "Tempdb user, internal, and version-store allocations are within normal bounds.",
-                    fields: [
-                      {
-                        key: "version_store",
-                        label: "Version store",
-                        value: dbId === resource.database ? "4.8 GiB" : "310 MiB",
-                      },
-                      {
-                        key: "internal_objects",
-                        label: "Internal sort/hash",
-                        value: "1.9 GiB",
-                      },
-                      { key: "total", label: "Tempdb total", value: "64.0 GiB" },
-                    ],
-                  },
-                ]
-              : [
-                  {
-                    source:
-                      rowMeta.engine === "postgres"
-                        ? "pg_tablespace"
-                        : "information_schema.files",
-                    observation_key: "main-ts",
-                    scope: "database",
-                    title:
-                      rowMeta.engine === "postgres"
-                        ? "pg_default tablespace & TOAST relations"
-                        : "innodb_file_per_table (.ibd) & ibtmp1",
-                    explanation: isOrders
-                      ? "WAL segment retention grew to 14.2 GiB while standby replay lagged 18.4 s behind primary."
-                      : isAnalytics
-                        ? "Analytics event partitions occupy 92.7% of provisioned GP3 volume capacity."
-                        : "Tablespace and write-ahead log retention are healthy.",
-                    fields: [
-                      {
-                        key: "used",
-                        label: "Used",
-                        value: isAnalytics ? "389.2 GiB" : "246.8 GiB",
-                      },
-                      {
-                        key: "allocated",
-                        label: "Provisioned",
-                        value: isAnalytics ? "420.0 GiB" : "312.0 GiB",
-                      },
-                      {
-                        key: "temp",
-                        label: "Temp / WAL",
-                        value: isOrders ? "14.2 GiB WAL" : "12.6 GiB temp",
-                      },
-                    ],
-                  },
-                ],
-        }),
-      },
-    ],
-    memory_clerks: [
-      {
-        original: capRef,
-        native_clock: { kind: "observation", from: untilIso, until: untilIso },
-        read_complete: true,
-        report: partial<MemoryClerkReport>({
-          header: {
-            title: {
-              text:
-                rowMeta.engine === "mssql"
-                  ? "SQL Server memory clerks (sys.dm_os_memory_clerks)"
-                  : rowMeta.engine === "postgres"
-                    ? "PostgreSQL shared & backend memory contexts"
-                    : "MySQL Performance Schema memory instruments",
-            },
-            limitations: [],
-            observed_rows: 4,
-          },
-          body: {
-            summary: {
-              text: "Top memory consumers captured from engine allocator counters",
-            },
-            entries:
-              rowMeta.engine === "mssql"
-                ? [
-                  demoClerk({
-                    type: "MEMORYCLERK_SQLBUFFERPOOL",
-                    name: "Buffer Pool (data & index pages)",
-                    explanation: "Primary rowstore page cache across NUMA node 0.",
-                    kib: "40265318",
-                  }),
-                  demoClerk({
-                    type: "CACHESTORE_SQLCP",
-                    name: "Ad-hoc & prepared SQL plan cache",
-                    explanation: "Single-use unparameterized query plans consuming 4.2 GiB of plan cache.",
-                    kib: "4404019",
-                  }),
-                  demoClerk({
-                    type: "MEMORYCLERK_SQLQUERYEXEC",
-                    name: "Query execution sort & hash workspace",
-                    explanation: "Active sort/hash workspace reservations across concurrent requests.",
-                    kib: "3250585",
-                  }),
-                  demoClerk({
-                    type: "OBJECTSTORE_LOCK_MANAGER",
-                    name: "Lock manager blocks & owners",
-                    explanation: dbId === resource.database ? "Elevated lock block count held during Session 84 checkout lock chain." : "Baseline key and page lock structures.",
-                    kib: dbId === resource.database ? "1468006" : "393216",
-                  }),
-                  ]
-                : [
-                  demoClerk({
-                    type: rowMeta.engine === "postgres" ? "shared_buffers" : "memory/innodb/buf_buf_pool",
-                    name: "Primary page buffer pool",
-                    explanation: "Resident table and index blocks in RAM.",
-                    kib: isAnalytics ? "46137344" : "33554432",
-                  }),
-                  demoClerk({
-                    type: rowMeta.engine === "postgres" ? "ExecutorState / HashBatchContext" : "memory/sql/JOIN_CACHE",
-                    name: "Sort, hash & join execution buffers",
-                    explanation: "Backend execution memory across active analytical and OLTP queries.",
-                    kib: isAnalytics ? "6291456" : "2516582",
-                  }),
-                  demoClerk({
-                    type: rowMeta.engine === "postgres" ? "WalSender / ReplicationSlot" : "memory/temptable/physical_ram",
-                    name: rowMeta.engine === "postgres" ? "WAL senders & replication buffers" : "In-memory TempTable engine",
-                    explanation: "Streaming replication and temporary table allocations.",
-                    kib: "2097152",
-                  }),
-                  ],
-          },
-        }),
-      },
-    ],
+    engine_reports: demoEngineReports(rowMeta, capRef, untilIso),
     memory_grants: [
       {
         original: capRef,

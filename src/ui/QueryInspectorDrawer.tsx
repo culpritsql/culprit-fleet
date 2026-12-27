@@ -1,3 +1,4 @@
+import { evidenceKey } from "./evidenceIdentity";
 import {
   ArchivedQueryPlan,
   planReference,
@@ -603,7 +604,7 @@ export function QueryInspectorDrawer({
                   showPlan(inline)
                 ) : archive && reference ? (
                   <ArchivedQueryPlan
-                    key={reference.manifest_sha256 + reference.record_id}
+                    key={evidenceKey(reference)}
                     scope={archive.scope}
                     reference={reference}
                   >

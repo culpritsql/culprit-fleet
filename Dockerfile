@@ -24,7 +24,7 @@ RUN cargo build --locked --release
 FROM amazon/aws-cli:2.31.10@sha256:c3545440ffb85aac40c104d7fe5cb885d0ed26e91d95a433094a9dba9ddfacd6 AS aws
 FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc
 ARG OCI_SOURCE=https://github.com/culpritsql/culprit-fleet
-ARG OCI_VERSION=0.1.0
+ARG OCI_VERSION=0.7.4
 ARG OCI_REVISION=unknown
 LABEL org.opencontainers.image.title="Culprit Fleet" \
       org.opencontainers.image.description="Self-hosted database fleet command center, archive time-machine, and Entra ID MCP server" \

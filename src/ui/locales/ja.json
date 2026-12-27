@@ -190,7 +190,7 @@
   "regionCol": "リージョン",
   "openCol": "開く",
   "ongoingIncident": "インシデント発生中",
-  "recoveredRetained": "復旧済み · 根本原因を保持",
+  "recovered": "復旧済み",
   "healthyNoIncidents": "正常 · アクティブインシデントなし",
   "showcaseScenarios": "ショーケースシナリオ",
   "navigation": "ナビゲーション",

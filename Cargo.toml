@@ -1,11 +1,18 @@
 [package]
 name = "culprit-fleet"
-version = "0.1.0"
+version = "0.7.4"
 edition = "2024"
 license = "MIT"
 publish = false
 
+[features]
+local-azure-cli = ["dep:culprit-auth", "dep:culprit-auth-azure", "dep:culprit-model", "dep:culprit-process"]
+
 [dependencies]
+culprit-auth = { path = "vendor/culprit/crates/authentication/culprit-auth", optional = true }
+culprit-auth-azure = { path = "vendor/culprit/crates/authentication/culprit-auth-azure", optional = true }
+culprit-model = { path = "vendor/culprit/crates/culprit-model", default-features = false, optional = true }
+culprit-process = { path = "vendor/culprit/crates/culprit-process", optional = true }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 chrono = { version = "0.4", default-features = false }
 axum = "0.8"

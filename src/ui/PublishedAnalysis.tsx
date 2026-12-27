@@ -1,3 +1,4 @@
+import { evidenceKey, evidenceLabel } from "./evidenceIdentity";
 import { lazy, Suspense, useState } from "react";
 import {
   Check,
@@ -17,6 +18,8 @@ import type { EventKind } from "../../vendor/culprit/app/src/gen/EventKind";
 import type { Category } from "../../vendor/culprit/app/src/gen/Category";
 import type { DiagnosticEvidenceRef } from "../../vendor/culprit/app/src/gen/DiagnosticEvidenceRef";
 import type { PublishedResourceSelector, WarehouseConnectionRef } from "./api";
+import { caseEvidence } from "./caseFacts";
+import { IncidentParticipants } from "./IncidentParticipants";
 import { Evidence } from "./Evidence";
 import { pct, quantity, stamp } from "./shared";
 import { w } from "./i18n";
@@ -94,23 +97,24 @@ function References({
     <div className="diag-refs">
       <div className="diag-ref-buttons">
         {references.map((ref) => {
-          const active = selected?.record_id === ref.record_id;
+          const key = evidenceKey(ref);
+          const active = selected !== null && evidenceKey(selected) === key;
           return (
             <button
               type="button"
               className="chip"
               data-active={active}
-              key={ref.record_id + ref.manifest_sha256}
+              key={key}
               onClick={() => select(active ? null : ref)}
             >
               <Fingerprint size={12} />
-              {ref.stream} · {ref.record_id.slice(0, 8)}
+              {ref.stream} · {evidenceLabel(ref)}
             </button>
           );
         })}
       </div>
       {selected && (
-        <Evidence key={selected.record_id} {...scope} reference={selected} />
+        <Evidence key={evidenceKey(selected)} {...scope} reference={selected} />
       )}
     </div>
   );
@@ -123,7 +127,10 @@ function PublishedFinding({
   item: WindowPublishedFinding;
   scope: Scope;
 }) {
-  const { finding } = item.finding;
+  const { finding, inputs, case: answer } = item.finding;
+  const references = new Map(
+    [...inputs, ...caseEvidence(answer)].map((ref) => [evidenceKey(ref), ref]),
+  );
   const tone = severityTone(finding.severity);
   const metrics = finding.metrics ?? [];
   const qual = item.placement.qualification;
@@ -175,9 +182,7 @@ function PublishedFinding({
           <span>{w.guidance}</span>
         </summary>
         <div className="diag-guidance-body">
-          {item.finding.cause && (
-            <p className="diag-cause">{item.finding.cause.summary}</p>
-          )}
+          <IncidentParticipants answer={answer} />
           {finding.fix && (
             <div className="diag-fix-box">
               <div className="diag-fix-head">
@@ -215,7 +220,7 @@ function PublishedFinding({
               {text}
             </p>
           ))}
-          <References references={item.finding.inputs} scope={scope} />
+          <References references={[...references.values()]} scope={scope} />
         </div>
       </details>
     </article>

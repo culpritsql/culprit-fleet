@@ -190,7 +190,7 @@
   "regionCol": "Região",
   "openCol": "Abrir",
   "ongoingIncident": "INCIDENTE EM ANDAMENTO",
-  "recoveredRetained": "RECUPERADO · CAUSA RAIZ RETIDA",
+  "recovered": "RECUPERADO",
   "healthyNoIncidents": "SAUDÁVEL · SEM INCIDENTES ATIVOS",
   "showcaseScenarios": "Cenários de demonstração",
   "navigation": "Navegação",

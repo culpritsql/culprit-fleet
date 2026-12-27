@@ -5,12 +5,12 @@ const browser = await chromium.launch();
 const page = await browser.newPage({ baseURL: "http://127.0.0.1:4387" });
 
 async function original(stream, expected) {
-  const buttons = page.locator("article.case .evidence-button");
-  await buttons
+  const button = page.locator("article.case .evidence-button")
     .filter({ hasText: stream })
-    .filter({ hasText: expected.manifest_sha256.slice(0, 16) })
-    .first()
-    .click();
+    .filter({ hasText: expected.capture.observation_id.slice(0, 8) })
+    .filter({ hasText: expected.batch_id.slice(0, 8) })
+    .filter({ hasText: new RegExp(`row ${expected.row_ordinal}$`) });
+  await button.click();
   const full = page.waitForResponse(
     (response) =>
       response.url().endsWith("/api/archive/artifacts") &&
@@ -19,11 +19,12 @@ async function original(stream, expected) {
   await page.getByRole("button", { name: "Read full original" }).click();
   const result = await (await full).json();
   const row = result.records.find(
-    (row) => row.reference.record_id === expected.record_id,
+    ({ reference }) =>
+      reference.batch_id === expected.batch_id &&
+      reference.row_ordinal === expected.row_ordinal,
   );
   assert.ok(row, "original record matches the selected attribution");
-  assert.equal(row.reference.manifest_sha256, expected.manifest_sha256);
-  assert.equal(row.reference.payload_sha256, expected.payload_sha256);
+  assert.deepEqual(row.reference, expected, "the capture and row both match");
   return row;
 }
 
@@ -54,16 +55,22 @@ try {
   const attributed = view.report.incidents.find(
     (incident) =>
       (!revision || incident.entry.revision_id === revision) &&
-      incident.attribution_status === "established" &&
-      incident.culprit_queries.some(
-        (q) => q.causal_role?.kind === "native-blocking-owner",
+      incident.case.participants.entries.some((actor) =>
+        actor.roles.some(({ roles }) => roles.includes("head-blocker")),
       ),
   );
   assert.ok(attributed, "the collector established the native lock owner");
-  if (!revision) {
+  if (!process.argv[2]) {
+    assert.equal(attributed.case.status, "actor-only");
+    const owner = attributed.case.participants.entries.find((actor) =>
+      actor.roles.some(({ roles }) => roles.includes("head-blocker")),
+    );
+    assert.equal(owner.actor.data.session.id, "43");
+    assert.ok(owner.statements.some(({ kind }) => kind === "current"));
+    assert.ok(!owner.statements.some(({ kind }) => kind === "responsible"));
     assert.ok(
       view.report.incidents.some(
-        (incident) => incident.attribution_status === "unestablished",
+        (incident) => incident.case.status === "unestablished",
       ),
       "unresolved revisions remain qualified",
     );
@@ -71,18 +78,26 @@ try {
   const link = new URL(page.url());
   link.searchParams.set("incident", attributed.entry.revision_id);
   await page.goto(link.href);
-  await page.getByRole("heading", { name: "Attributed queries" }).waitFor();
+  await page.locator(`article.case [data-attribution="${attributed.case.status}"]`)
+    .getByRole("heading", { name: "Participants", exact: true })
+    .waitFor();
   await original(
     attributed.revision_reference.stream,
     attributed.revision_reference,
   );
-  const waiter = attributed.affected_queries.find(
-    (query) => query.sql.state === "available",
+  const affected = attributed.case.participants.entries.find((actor) =>
+    actor.statements.some(({ kind, statement }) =>
+      kind === "suffered" && statement.sql.state === "available",
+    ),
   );
-  assert.ok(waiter, "an affected statement is retained");
-  const observation = waiter.evidence.find(
-    (reference) => reference.stream === "activity-observations",
+  assert.ok(affected, "an affected statement is retained");
+  const { statement: waiter } = affected.statements.find(({ kind, statement }) =>
+    kind === "suffered" && statement.sql.state === "available",
   );
+  const observation = [
+    ...affected.sightings.map(({ evidence }) => evidence),
+    ...affected.evidence,
+  ].find((reference) => reference.stream === "activity-observations");
   assert.ok(observation);
   const row = await original(observation.stream, observation);
   const statement = row.artifacts.find(

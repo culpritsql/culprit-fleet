@@ -36,6 +36,30 @@ python3 -B tests/native/verify.py --azure-archive /path/to/azure-evidence.json \
 
 This run reads the supplied archive. It creates the other region's ClickHouse/S3 stores locally, stops them, and repeats the evidence and access checks against Azure. The test identity provider runs on loopback. Live Microsoft Entra sign-in requires the tenant's registered web application.
 
+## Local Azure archive
+
+Use your own signed-in Azure CLI account on a developer machine with read access to ADX and Blob. Keep the web and archive configurations outside the checkout. Configure Fleet's OIDC provider and grants as described in [self-hosting](self-hosting.md). A local Azure CLI identity authorizes the server to read the archive. Users still sign in to Fleet.
+
+1. Copy the [Azure archive example](../config/archive.azure.example.json). Set the pipeline, shard, query endpoint, database, storage account, container and recovery prefix to the collector's values.
+2. Replace the two named credential profiles with the following entries, using the tenant ID for each service.
+
+```json
+{
+  "warehouse-read": { "kind": "local-azure-cli", "service": "adx", "tenant_id": "<tenant-guid>" },
+  "recovery-read": { "kind": "local-azure-cli", "service": "blob", "tenant_id": "<tenant-guid>" }
+}
+```
+
+3. Point the web configuration at this archive, use `http://127.0.0.1:8080` for the public URL and register the corresponding callback with the OIDC provider. Start the server from the repository root.
+
+```sh
+bun install --frozen-lockfile
+bun run build
+cargo run --locked --features local-azure-cli --bin culprit-fleet -- /path/to/web.json
+```
+
+This opt-in build requires a loopback listener and a local public URL. Each profile requests tokens for its named service in Azure public cloud. The default binary and published container omit this provider. The disposable sign-in used by the browser tests is for synthetic fixtures only.
+
 ## Refresh the README screenshots
 
 ```sh

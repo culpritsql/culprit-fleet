@@ -190,7 +190,7 @@
   "regionCol": "Région",
   "openCol": "Ouvrir",
   "ongoingIncident": "INCIDENT EN COURS",
-  "recoveredRetained": "RÉTABLI · CAUSE RACINE CONSERVÉE",
+  "recovered": "RÉTABLI",
   "healthyNoIncidents": "SAIN · AUCUN INCIDENT ACTIF",
   "showcaseScenarios": "Scénarios de démonstration",
   "navigation": "Navigation",

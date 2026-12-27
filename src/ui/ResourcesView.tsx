@@ -14,6 +14,7 @@ import {
   Server,
   ShieldAlert,
 } from "lucide-react";
+import { engineResources } from "./engineResources";
 import type { WarehouseWindowReport } from "../../vendor/culprit/app/src/gen/WarehouseWindowReport";
 import type { SectionEntry } from "../../vendor/culprit/app/src/gen/SectionEntry";
 import { pct, quantity, shortTime, stamp, waitTone } from "./shared";
@@ -179,9 +180,7 @@ export function ResourcesView({ data }: { data: WarehouseWindowReport }) {
     .filter((b): b is NonNullable<typeof b> => Boolean(b));
   const deadlocks = telemetry?.deadlocks ?? [];
   const replication = telemetry?.replication ?? [];
-  const nodeResources = telemetry?.node_resources ?? [];
-  const storagePoints = telemetry?.storage ?? [];
-  const memoryClerkPoints = telemetry?.memory_clerks ?? [];
+  const { nodeResources, latestStorage, latestClerks } = engineResources(telemetry);
   const memoryGrantPoints = telemetry?.memory_grants ?? [];
   const spillPoints = telemetry?.spills ?? [];
   const jobPoints = telemetry?.jobs ?? [];
@@ -194,8 +193,8 @@ export function ResourcesView({ data }: { data: WarehouseWindowReport }) {
       !deadlocks.length &&
       !replication.length &&
       !nodeResources.length &&
-      !storagePoints.length &&
-      !memoryClerkPoints.length &&
+      !latestStorage &&
+      !latestClerks &&
       !memoryGrantPoints.length &&
       !spillPoints.length &&
       !jobPoints.length)
@@ -576,8 +575,7 @@ export function ResourcesView({ data }: { data: WarehouseWindowReport }) {
         </section>
       )}
 
-      {storagePoints.length > 0 && (() => {
-        const latestStorage = storagePoints[storagePoints.length - 1]!.report;
+      {latestStorage && (() => {
         const fs = latestStorage.file_summary;
         const allocBytes = fs?.data_allocated_bytes
           ? Number(fs.data_allocated_bytes)
@@ -674,9 +672,7 @@ export function ResourcesView({ data }: { data: WarehouseWindowReport }) {
         );
       })()}
 
-      {memoryClerkPoints.length > 0 && (() => {
-        const latestClerks =
-          memoryClerkPoints[memoryClerkPoints.length - 1]!.report;
+      {latestClerks && (() => {
         const clerks = latestClerks.body.entries.map(memoryClerk);
         const totalClerkBytes = clerks.reduce((sum, c) => sum + (c.bytes ?? 0), 0);
         const tones = ["seg-cpu", "seg-memory", "seg-io", "seg-lock", "seg-network"];

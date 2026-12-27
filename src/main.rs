@@ -3,6 +3,8 @@ mod archives;
 mod auth;
 mod bookmarks;
 mod config;
+#[cfg(feature = "local-azure-cli")]
+mod local_azure;
 mod mcp;
 mod metadata;
 mod session;
@@ -50,6 +52,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .nth(1)
         .ok_or("usage: culprit-fleet WEB_CONFIG.json")?;
     let config: config::Config = serde_json::from_slice(&fs::read(config_path)?)?;
+    let bind = env::var("CULPRIT_FLEET_BIND")
+        .or_else(|_| env::var("CULPRIT_WEB_BIND"))
+        .unwrap_or_else(|_| "127.0.0.1:8080".into());
+    #[cfg(feature = "local-azure-cli")]
+    local_azure::require_loopback(&bind, &config.public_url)?;
     let metadata = config
         .metadata_db
         .as_deref()
@@ -74,9 +81,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .fallback_service(
             ServeDir::new("dist").not_found_service(ServeFile::new("dist/index.html")),
         );
-    let bind = env::var("CULPRIT_FLEET_BIND")
-        .or_else(|_| env::var("CULPRIT_WEB_BIND"))
-        .unwrap_or_else(|_| "127.0.0.1:8080".into());
     let listener = TcpListener::bind(&bind).await?;
     eprintln!("Culprit Fleet listening on {}", listener.local_addr()?);
     axum::serve(listener, routes)

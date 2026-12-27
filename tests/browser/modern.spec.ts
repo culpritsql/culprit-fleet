@@ -78,7 +78,7 @@ test("multi-theme switcher, clean routing, scroll stability, telemetry, schema/o
   await expect(page).toHaveURL(
     /\/archives\/Demo%20estate\/investigate\/incident/,
   );
-  await expect(page.getByText("RECOVERED · ROOT CAUSE RETAINED")).toBeVisible();
+  await expect(page.getByText("RECOVERED", { exact: true })).toBeVisible();
   await expect(page.getByText("pool-commerce · 2 DBs")).toBeVisible();
   await expect(
     page.getByRole("link", { name: /Sibling Ledger: 1 active/ }),
@@ -117,7 +117,10 @@ test("multi-theme switcher, clean routing, scroll stability, telemetry, schema/o
   expect(boxHover?.height).toBe(boxBefore?.height);
 
   // Resources & waits -> CPU/Memory + Blocking chain + Deadlocks
-  await page.getByRole("link", { name: "Resources & waits" }).click();
+  await page
+    .getByRole("navigation", { name: "Database views" })
+    .getByRole("link", { name: "Resources & waits" })
+    .click();
   await expect(page).toHaveURL(
     /\/archives\/Demo%20estate\/investigate\/resources/,
   );

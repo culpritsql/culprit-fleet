@@ -190,7 +190,7 @@
   "regionCol": "리전",
   "openCol": "열기",
   "ongoingIncident": "진행 중인 인시던트",
-  "recoveredRetained": "복구됨 · 근본 원인 보존됨",
+  "recovered": "복구됨",
   "healthyNoIncidents": "정상 · 활성 인시던트 없음",
   "showcaseScenarios": "쇼케이스 시나리오",
   "navigation": "탐색",

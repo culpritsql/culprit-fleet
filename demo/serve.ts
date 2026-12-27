@@ -1,3 +1,4 @@
+import { version } from "../package.json";
 // Local sample data for the production UI. This entry point is excluded from the web image.
 import { resolve, sep } from "node:path";
 import {
@@ -92,7 +93,7 @@ const server = Bun.serve({
           result: {
             protocolVersion: "2025-03-26",
             capabilities: { tools: {} },
-            serverInfo: { name: "culprit-web-mcp", version: "0.1.0" },
+            serverInfo: { name: "culprit-web-mcp", version },
           },
         });
       }

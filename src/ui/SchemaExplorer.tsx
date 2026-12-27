@@ -13,21 +13,9 @@ import {
   TableProperties,
   X,
 } from "lucide-react";
-import type { ColumnInfo } from "../../vendor/culprit/app/src/gen/ColumnInfo";
-import type { ForeignKey } from "../../vendor/culprit/app/src/gen/ForeignKey";
 import type { IndexStat } from "../../vendor/culprit/app/src/gen/IndexStat";
-import type { MissingIndex } from "../../vendor/culprit/app/src/gen/MissingIndex";
-import type { TableStat } from "../../vendor/culprit/app/src/gen/TableStat";
+import type { WindowSchemaCatalog } from "../../vendor/culprit/app/src/gen/WindowSchemaCatalog";
 import { pct, quantity, stamp } from "./shared";
-
-export interface SchemaCatalogData {
-  observed_at: string | null;
-  tables: TableStat[];
-  indexes: IndexStat[];
-  columns?: ColumnInfo[];
-  foreign_keys?: ForeignKey[];
-  missing_indexes?: MissingIndex[];
-}
 
 type ViewMode = "tables" | "indexes";
 
@@ -75,7 +63,7 @@ function indexHealth(idx: IndexStat): {
   return { label: "Healthy", tone: "observed" };
 }
 
-export function SchemaExplorer({ catalog }: { catalog: SchemaCatalogData }) {
+export function SchemaExplorer({ catalog }: { catalog: WindowSchemaCatalog }) {
   const [mode, setMode] = useState<ViewMode>("tables");
   const [search, setSearch] = useState("");
   const [attentionOnly, setAttentionOnly] = useState(false);

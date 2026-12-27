@@ -1,3 +1,4 @@
+import { captureKey } from "./evidenceIdentity";
 import type { IncidentReadReport } from "./archiveTypes";
 import { useCallback, useMemo, useState } from "react";
 import {
@@ -272,7 +273,7 @@ export function PublishedWindow({
           )}
           {page.published.map((analysis) => (
             <PublishedAnalysis
-              key={analysis.context.capture.manifest_sha256}
+              key={captureKey(analysis.context.capture)}
               analysis={analysis}
               area={filterArea}
               scope={{ resource, connection }}

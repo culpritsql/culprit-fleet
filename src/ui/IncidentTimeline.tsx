@@ -1,3 +1,4 @@
+import { evidenceKey } from "./evidenceIdentity";
 import type { IncidentReadReport } from "./archiveTypes";
 import { useMemo, useState } from "react";
 import {
@@ -232,7 +233,7 @@ export function IncidentTimeline({
             <ChevronLeft size={13} /> Close evidence
           </button>
           <Evidence
-            key={selected.record_id}
+            key={evidenceKey(selected)}
             reference={selected}
             resource={resource}
             connection={connection}

@@ -1,3 +1,4 @@
+import { version } from "../../package.json";
 import type { Bookmark, SavedView, Session } from "./api";
 import type { PaletteDemoScenario, PaletteResource } from "./CommandPalette";
 import {
@@ -146,7 +147,7 @@ function demoMcpCall(body: {
       result: {
         protocolVersion: "2025-03-26",
         capabilities: { tools: {} },
-        serverInfo: { name: "culprit-web-mcp", version: "0.1.0" },
+        serverInfo: { name: "culprit-web-mcp", version },
       },
     };
   }

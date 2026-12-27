@@ -190,7 +190,7 @@
   "regionCol": "区域",
   "openCol": "打开",
   "ongoingIncident": "进行中事件",
-  "recoveredRetained": "已恢复 · 根因已保留",
+  "recovered": "已恢复",
   "healthyNoIncidents": "健康 · 无活跃事件",
   "showcaseScenarios": "演示场景",
   "navigation": "导航",

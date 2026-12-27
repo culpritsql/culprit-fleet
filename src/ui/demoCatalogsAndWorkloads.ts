@@ -10,7 +10,7 @@ import type { Plan } from "../../vendor/culprit/app/src/gen/Plan";
 import type { PlanNode } from "../../vendor/culprit/app/src/gen/PlanNode";
 import type { PlanWarning } from "../../vendor/culprit/app/src/gen/PlanWarning";
 import type { TableStat } from "../../vendor/culprit/app/src/gen/TableStat";
-import type { SchemaCatalogData } from "./SchemaExplorer";
+import type { WindowSchemaCatalog } from "../../vendor/culprit/app/src/gen/WindowSchemaCatalog";
 
 const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;
@@ -226,10 +226,11 @@ export function buildDatabaseSchemaCatalog(
   dbName: string,
   engine: Engine,
   observedAt: string,
-): SchemaCatalogData {
+): WindowSchemaCatalog {
   switch (dbName) {
     case "Checkout":
       return {
+        engine,
         observed_at: observedAt,
         tables: [
           makeTable({
@@ -469,6 +470,7 @@ export function buildDatabaseSchemaCatalog(
 
     case "Orders":
       return {
+        engine,
         observed_at: observedAt,
         tables: [
           makeTable({
@@ -703,6 +705,7 @@ export function buildDatabaseSchemaCatalog(
 
     case "Ledger":
       return {
+        engine,
         observed_at: observedAt,
         tables: [
           makeTable({
@@ -924,6 +927,7 @@ export function buildDatabaseSchemaCatalog(
 
     case "Fulfillment":
       return {
+        engine,
         observed_at: observedAt,
         tables: [
           makeTable({
@@ -1109,6 +1113,7 @@ export function buildDatabaseSchemaCatalog(
 
     case "Catalog":
       return {
+        engine,
         observed_at: observedAt,
         tables: [
           makeTable({
@@ -1282,6 +1287,7 @@ export function buildDatabaseSchemaCatalog(
 
     case "Customer insights":
       return {
+        engine,
         observed_at: observedAt,
         tables: [
           makeTable({
@@ -1426,6 +1432,7 @@ export function buildDatabaseSchemaCatalog(
 
     case "Inventory":
       return {
+        engine,
         observed_at: observedAt,
         tables: [
           makeTable({
@@ -1582,6 +1589,7 @@ export function buildDatabaseSchemaCatalog(
 
     default: // Billing (and any unknown fallback)
       return {
+        engine,
         observed_at: observedAt,
         tables: [
           makeTable({
