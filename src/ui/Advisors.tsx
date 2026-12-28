@@ -9,6 +9,7 @@ import {
   Layers3,
   Wrench,
 } from "lucide-react";
+import type { RenderStatements } from "./FindingStatements";
 import type { AdvisorPage } from "./publishedPages";
 import { ReadProgress, quantity, stamp } from "./shared";
 import { w } from "./i18n";
@@ -47,7 +48,13 @@ function Guidance({ finding }: { finding: AdvisorFinding }) {
   );
 }
 
-function Finding({ finding }: { finding: AdvisorFinding }) {
+function Finding({
+  finding,
+  renderStatements,
+}: {
+  finding: AdvisorFinding;
+  renderStatements: RenderStatements;
+}) {
   const tone =
     finding.severity === "high" ? "danger" : finding.severity === "medium" ? "warn" : "neutral";
   return (
@@ -59,6 +66,7 @@ function Finding({ finding }: { finding: AdvisorFinding }) {
       <div>
         <h3>{finding.title}</h3>
         {finding.summary !== finding.title && <p>{finding.summary}</p>}
+        {renderStatements(finding.statements)}
         <Guidance finding={finding} />
       </div>
     </li>
@@ -84,7 +92,15 @@ function Change({ change }: { change: AdvisorChange }) {
   );
 }
 
-function Results({ items, empty }: { items: (AdvisorFinding | AdvisorChange)[]; empty: string }) {
+function Results({
+  items,
+  empty,
+  renderStatements,
+}: {
+  items: (AdvisorFinding | AdvisorChange)[];
+  empty: string;
+  renderStatements: RenderStatements;
+}) {
   const [offset, setOffset] = useState(0);
   if (!items.length) return <p className="advisor-empty">{empty}</p>;
   const last = Math.floor((items.length - 1) / PAGE_SIZE) * PAGE_SIZE;
@@ -96,7 +112,7 @@ function Results({ items, empty }: { items: (AdvisorFinding | AdvisorChange)[]; 
           .slice(start, start + PAGE_SIZE)
           .map((item) =>
             "severity" in item ? (
-              <Finding key={item.id} finding={item} />
+              <Finding key={item.id} finding={item} renderStatements={renderStatements} />
             ) : (
               <Change key={changeKey(item)} change={item} />
             ),
@@ -165,10 +181,12 @@ function shownCount(listed: number, total: number, assessed: boolean) {
 
 export function Advisors({
   report,
+  renderStatements,
   refreshing,
   children,
 }: {
   report: AdvisorPage;
+  renderStatements: RenderStatements;
   refreshing?: boolean;
   children: ReactNode;
 }) {
@@ -229,7 +247,12 @@ export function Advisors({
           {view === "changes" ? w.advisorSomeChanges : w.advisorSomeFindings}
         </p>
       )}
-      <Results key={view} items={items} empty={emptyMessage(report, view)} />
+      <Results
+        key={view}
+        items={items}
+        empty={emptyMessage(report, view)}
+        renderStatements={renderStatements}
+      />
       <OriginalAnswers>{children}</OriginalAnswers>
     </section>
   );

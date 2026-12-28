@@ -1,13 +1,15 @@
 //! Decode only the collector's published query bodies. The response has its
 //! own wire limit. A second, request-scoped limit bounds inflated SQL bytes.
-use super::super::rows::{decode, invalid};
+use super::super::{
+    rows::{decode, invalid},
+    statement_label,
+};
 use culprit_evidence::analytical::{
     payloads::{PayloadInventory, PayloadRetention},
     schema::{capture::DefinitionInventory, definitions::QueryDefinition},
 };
 use culprit_model::{
-    Engine, NativeQueryIdentity, Result, plan::DefinitionPayload, sql::statement_body_for_grammar,
-    workload::StatementOrigin,
+    Engine, NativeQueryIdentity, Result, plan::DefinitionPayload, workload::StatementOrigin,
 };
 use culprit_protocol::QueryHistoryDescription;
 use culprit_protocol::{DecodedProjection, TelemetryStream};
@@ -16,7 +18,6 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::sync::LazyLock;
 
-const MAX_TITLE_CHARS: usize = 180;
 const MAX_EXPANDED_SQL_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone)]
@@ -123,11 +124,7 @@ impl Statements {
         if text.len() != bytes || text.trim().is_empty() {
             return None;
         }
-        // Preserve the collector's exact masked text for inspection and copy.
-        // Parameter declarations only move out of the way in the list title.
-        let body = statement_body_for_grammar(&text, engine.grammar());
-        let label = (!body.is_empty() && body != text.trim_start())
-            .then(|| body.chars().take(MAX_TITLE_CHARS).collect());
+        let label = statement_label(&text, engine);
         Some(Statement {
             native: definition.identity,
             digest: sha256.into_string(),

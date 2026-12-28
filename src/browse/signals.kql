@@ -45,34 +45,44 @@ let Captures = materialize(Published
     // Keep an incomplete boundary for disputed reads, never their measurements.
     | summarize take_any(*) by RangeId, Kind);
 let Start = toscalar(Captures | summarize min(CollectedUntil));
-// DISTINCT covers the entire physical row. Conflicting copies at the same
-// receipt are rejected by CheckDeliveries even if their display fields agree.
-let Physical = materialize(union
+// The usual case is a single copy of each receipt. Compare the entire
+// physical row only for retried ranges, including fields omitted here.
+let Matching = union
     (CulpritActivityV1 | extend Kind="activity"),
     (CulpritResourceSamplesV2 | extend Kind="sample"),
     (CulpritWaitCountersV1 | extend Kind="wait"),
     (CulpritDeadlocksV1 | extend Kind="deadlock")
     | where ContractId == pContract and ResourceId == SelectedResourceId and CollectedUntil between (Start .. pAsOf)
-    | where RangeId in (Captures | where MarkerTrusted | project RangeId)
-    | distinct *
+    | where RangeId in (Captures | where MarkerTrusted | project RangeId);
+let Retried = materialize(Matching
+    | summarize Copies=count() by RangeId, Kind, BatchId, RowOrdinal
+    | where Copies > 1
+    | distinct RangeId);
+// Keep this expression streaming. Each consumer needs a different, narrow set of columns.
+let UniqueRows = union
+    (Matching | where RangeId !in (Retried)),
+    (Matching | where RangeId in (Retried) | distinct *);
+let Physical = UniqueRows
     | project Kind, RangeId, BatchId, RowOrdinal, CollectedUntil, ResourceKind, SchemaDigest, ReferencesComplete,
         ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence,
         Binding=tostring(pack_array(ResourceId,SourceId,Engine,ObservationId,Dataset,IntervalFrom,IntervalUntil,ObservedFrom,ObservedUntil,ObservedAt)),
         SessionId, SessionGeneration, Idle, WaitingOnLock, OpenTransactions, WaitOwners, ElapsedMs, WaitElapsedMs, TransactionAgeMs,
         SampleAt, Metrics, HasReplicaId, ReplicaId, ReplicaRole, DataIoAccounting, NativeSample,
         NativeSource, WaitType, MeasurementScope, ResetKind, ResetValue, HasResetValue, WaitingTasks, WaitTimeMs, SignalWaitTimeMs, MaxWaitTimeMs,
-        EventAt, ProcessCount, VictimCount, ResourceCount, EventPosition, GraphOrdinal);
+        EventAt, ProcessCount, VictimCount, ResourceCount, EventPosition, GraphOrdinal;
 let Sessions = Physical
     | where Kind == "activity"
     | extend Locked=coalesce(WaitingOnLock,false), InTransaction=Idle and (OpenTransactions>0 or isnotnull(TransactionAgeMs)),
         Owners=iff(isempty(WaitOwners),dynamic([]),parse_json(WaitOwners))
     | extend Measured=isnotempty(SessionId) and isnotempty(SessionGeneration) and isnotnull(Idle) and isnotnull(array_length(Owners)),
         Owners=iff(array_length(Owners)>0,Owners,dynamic([{}]))
-    | mv-apply Owner=Owners on (summarize Blockers=countif(tostring(Owner.kind) in ("session","transaction")))
-    | summarize Active=countif(not(Idle))>0, Blocked=countif(Locked or Blockers>0)>0,
+    // A row may list several blockers. Count it once, even when none are listed.
+    | mv-expand with_itemindex=OwnerIndex Owner=Owners
+    | extend Blocked=Locked or tostring(Owner.kind) in ("session","transaction")
+    | summarize Active=countif(not(Idle))>0, Blocked=countif(Blocked)>0,
         InTx=countif(InTransaction)>0, Waiting=countif(Locked)>0,
         Elapsed=max(tolong(ElapsedMs)), Waited=max(tolong(WaitElapsedMs)), Age=max(tolong(TransactionAgeMs)),
-        Invalid=countif(not(Measured)), N=count() by RangeId, SessionId, SessionGeneration
+        Invalid=countif(not(Measured)), N=countif(OwnerIndex == 0) by RangeId, SessionId, SessionGeneration
     | summarize Active=countif(Active), Blocked=countif(Blocked), InTx=countif(InTx), Waiting=countif(Waiting),
         Elapsed=max(Elapsed), Waited=max(Waited), Age=max(Age), Invalid=sum(Invalid), N=sum(N) by RangeId
     | project RangeId, ValidSessions=Invalid==0,

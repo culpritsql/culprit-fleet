@@ -18,7 +18,8 @@ import { PlanPanel } from "./PlanPanel";
 
 export type StatementProps = {
   query: QueryStat;
-  initialPlanId?: string;
+  /** Undefined follows the current plan. Null waits for the reader to choose. */
+  initialPlanId?: string | null;
   outcomes?: Record<ExecutionOutcome, PlanVariant>;
   archive?: PlanArchive;
   comparison?: StatementComparison | null;
@@ -207,6 +208,11 @@ function Variants({
             ? w.cachedPlans
             : w.planMeasurements}
       </h3>
+      {selected === null &&
+        query.plans.length > 1 &&
+        query.plans.some((p) => planReference(archive, p.id)) && (
+          <p className="muted drawer-plan-note">{w.selectPlanToInspect}</p>
+        )}
       {!outcomes && query.plan_history && (
         <p className="muted drawer-plan-note">
           {query.plan_history.source.text} {query.plan_history.note.text}
@@ -275,12 +281,17 @@ export function StatementDetails({
   const selected =
     choice && query.plans.some((plan) => plan.id === choice) && planReference(archive, choice)
       ? choice
-      : query.plan_id;
+      : initialPlanId === null
+        ? null
+        : query.plan_id;
   useEffect(() => {
     if (choice !== null && selected !== choice) select(null);
   }, [choice, selected]);
   const reference = planReference(archive, selected);
-  const inline = selected === query.plan_id ? query.plan : null;
+  // Some engines supply a diagram directly without a plan ID. Only an
+  // explicit request to choose a variant should hide that diagram.
+  const awaitingChoice = initialPlanId === null && selected === null;
+  const inline = !awaitingChoice && selected === query.plan_id ? query.plan : null;
   return (
     <div className="query-drawer-body query-drawer-unified">
       {!outcomes && <Measurements query={query} totals={totals} />}

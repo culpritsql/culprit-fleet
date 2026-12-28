@@ -1,5 +1,6 @@
 import type { SchemaView } from "./databaseReads";
 import { verifiedPage } from "./publishedPages";
+import { useFindingStatements } from "./FindingStatements";
 import { Advisors } from "./Advisors";
 import { VerifiedDetails } from "./PublishedSignals";
 import { EmptyResult, ReadDetails, WindowNotes } from "./ReportState";
@@ -77,6 +78,7 @@ function WindowContents({
   const result = shared ?? fetched;
   const value = result.status === "ready" ? result.value : null;
   const page = verifiedPage(value);
+  const { renderStatements, drawer } = useFindingStatements(windows, report, page);
 
   const published = useMemo(
     () => nativePublishedPage(page?.published ?? [], filterArea),
@@ -104,9 +106,16 @@ function WindowContents({
     }
     if (purpose === "answers" && value.published_view === "advisors") {
       return (
-        <Advisors report={value.data} refreshing={result.refreshing}>
-          <WindowContents {...scope} purpose="verified-answers" />
-        </Advisors>
+        <>
+          <Advisors
+            report={value.data}
+            refreshing={result.refreshing}
+            renderStatements={renderStatements}
+          >
+            <WindowContents {...scope} purpose="verified-answers" />
+          </Advisors>
+          {drawer}
+        </>
       );
     }
   }
@@ -196,7 +205,12 @@ function WindowContents({
             />
           ) : (
             <>
-              <PublishedAnalysis page={published} scope={{ resource, connection }} />
+              <PublishedAnalysis
+                page={published}
+                scope={{ resource, connection }}
+                renderStatements={renderStatements}
+              />
+              {drawer}
               <WindowNotes data={page} />
             </>
           )}

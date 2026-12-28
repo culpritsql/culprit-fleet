@@ -1,7 +1,7 @@
 //! Keep warehouse I/O on the requesting task. Move validated response
 //! buffers, and only those buffers, into the bounded presentation worker.
 use super::{
-    catalog, incidents, published,
+    advisors, catalog, incidents, published,
     rows::{self, PublishedRows},
     signals,
     source::BrowseSource,
@@ -15,6 +15,7 @@ use culprit_protocol::WarehouseWindowQuery;
 use tokio_util::sync::CancellationToken;
 
 pub(super) enum Inputs {
+    Advisors(advisors::Page),
     Schema(catalog::Snapshot),
     Incidents(PublishedRows),
     Signals(PublishedRows),
@@ -32,6 +33,10 @@ impl Inputs {
     ) -> Result<Option<(PagePermit, Self)>> {
         let request = &page.request;
         let input = match purpose {
+            Purpose::Answers if request.after.is_none() => {
+                let page = advisors::read(source, request).await?;
+                Some((workers.compact(), Self::Advisors(page)))
+            }
             Purpose::IncidentIndex => {
                 let slot = workers.reserve().await?;
                 let rows = rows::window(
@@ -73,6 +78,10 @@ impl Inputs {
         cancel: &CancellationToken,
     ) -> Result<Option<HttpResponse>> {
         match self {
+            Self::Advisors(page) => {
+                let report = page.project(&request.window, roster, cancel)?;
+                published("advisors", report, name).map(Some)
+            }
             Self::Incidents(rows) => {
                 let report = incidents::project(rows, request, roster, cancel)?;
                 check_active(cancel)?;

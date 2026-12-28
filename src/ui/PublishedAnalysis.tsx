@@ -18,6 +18,7 @@ import type { WindowPublishedFinding } from "../../vendor/culprit/app/src/gen/Wi
 import type { WindowPublishedChange } from "../../vendor/culprit/app/src/gen/WindowPublishedChange";
 import type { DiagnosticEvidenceRef } from "../../vendor/culprit/app/src/gen/DiagnosticEvidenceRef";
 import type { PublishedResourceSelector, WarehouseConnectionRef } from "./api";
+import type { RenderStatements } from "./FindingStatements";
 import { caseEvidence } from "./caseFacts";
 import { IncidentParticipants } from "./IncidentParticipants";
 import { Evidence } from "./Evidence";
@@ -108,8 +109,10 @@ function PublishedFinding({
   item,
   origin,
   scope,
+  renderStatements,
 }: {
   origin: Publication;
+  renderStatements: RenderStatements;
   item: WindowPublishedFinding;
   scope: Scope;
 }) {
@@ -140,6 +143,12 @@ function PublishedFinding({
 
       <h3>{finding.title}</h3>
       <p className="diag-summary">{finding.summary}</p>
+      {renderStatements({
+        status: answer.status,
+        entries: answer.participants.entries.flatMap(({ statements }) =>
+          statements.map((item) => ({ item })),
+        ),
+      })}
 
       {metrics.length > 0 && (
         <div className="diag-metrics-row">
@@ -282,7 +291,15 @@ function CheckCoverage({ page }: { page: NativePublishedPage }) {
   );
 }
 
-export function PublishedAnalysis({ page, scope }: { page: NativePublishedPage; scope: Scope }) {
+export function PublishedAnalysis({
+  page,
+  scope,
+  renderStatements,
+}: {
+  page: NativePublishedPage;
+  scope: Scope;
+  renderStatements: RenderStatements;
+}) {
   return (
     <>
       {page.findings.length > 0 && (
@@ -290,6 +307,7 @@ export function PublishedAnalysis({ page, scope }: { page: NativePublishedPage; 
           {page.findings.map(({ origin, item }) => (
             <PublishedFinding
               key={JSON.stringify([origin.key, item.finding.finding.id])}
+              renderStatements={renderStatements}
               origin={origin}
               item={item}
               scope={scope}

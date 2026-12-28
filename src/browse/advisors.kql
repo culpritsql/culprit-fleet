@@ -38,16 +38,26 @@ let Heads = materialize(Published
         Valid=coalesce(Trusted and Evaluated and Interpretations == 1,false));
 // Apply publication membership to the selected ranges only. The physical
 // DISTINCT precedes projection so two copies differing only in a detail or
-// a receipt still conflict. No original text or detail leaves ADX.
+// a receipt still conflict. Only the matching published case can identify
+// statements. Fix SQL, a query hash or an adjacent report cannot do that.
 let Findings = CulpritFindingsV1
     | where ContractId == pContract and ResourceId == SelectedResourceId and CollectedUntil between (pFrom .. pAsOf)
     | where RangeId in (Heads | where Valid and Kind == "finding" | project RangeId)
     | distinct *
+    | extend AnswerBody=parse_json(iff(DetailState == "retained" and strlen(Participants) > 2
+        and hash_sha256(Details) == DetailSha256, Details, ""))
+    | extend StatementCase=iff(tostring(AnswerBody["analysis_id"]) == AnalysisId
+        and tostring(AnswerBody["database"]) == DatabaseSelector
+        and tostring(AnswerBody["identity"]["id"]) == CaseId
+        and tostring(AnswerBody["finding"]["id"]) == FindingId
+        and tostring(AnswerBody["finding"]["title"]) == Title
+        and tostring(AnswerBody["finding"]["summary"]) == Summary,
+        extract_json("$.case",Details,typeof(string)), "")
     | project Kind="finding", RangeId, BatchId, RowOrdinal, AnalysisId, ResourceKind, Engine, DatabaseSelector,
         SchemaDigest, ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence, ReferencesComplete, CollectedUntil, JudgedReadUntil, RecordedAt,
         Id=CaseId, Title, Summary, Category, Severity, At="", Inactive, Score,
         Action=extract_json("$.summary",DeveloperAction,typeof(string)), Verification,
-        Occurrence="", InWindow=true, ValidDetails=HasDatabaseSelector;
+        Occurrence="", StatementCase, InWindow=true, ValidDetails=HasDatabaseSelector;
 // ADX datetime rounds native nanoseconds. Compare explicit UTC timestamps as
 // calendar seconds followed by nine fractional digits, including at a window edge.
 let EventClock = (raw:string) {
@@ -85,7 +95,7 @@ let Changes = CulpritChangesV1
         SchemaDigest, ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence, ReferencesComplete, CollectedUntil, JudgedReadUntil, RecordedAt,
         Id=ChangeId, Title=case(ChangeKind == "mark","Timeline mark", ChangeKind == "native-event","Native event",Title),
         Summary="", Category=ChangeKind, Severity="", At=ChangedAt, Inactive=false, Score=real(0), Action="", Verification="[]",
-        Occurrence, InWindow=Start < WindowEnd and (End > WindowStart or Start >= WindowStart), ValidDetails;
+        Occurrence, StatementCase="", InWindow=Start < WindowEnd and (End > WindowStart or Start >= WindowStart), ValidDetails;
 let Rows = materialize(union Findings, Changes
     | extend Binding=iff(ValidDetails,tostring(pack_array(Engine,DatabaseSelector,AnalysisId,JudgedReadUntil,RecordedAt)),"")
     | project-away Engine, DatabaseSelector, AnalysisId, JudgedReadUntil, RecordedAt);
@@ -102,9 +112,9 @@ Checked
 // at the same clock. A later inactive answer still wins.
 | summarize LimitedCopies=countif(Limited and Relevant), Related=countif(Relevant)
     by Kind, Complete, Answer, Id, Title, Summary, Category, Severity, At,
-    Inactive, Score, Action, Verification, Occurrence, InWindow, JudgedReadUntil, RecordedAt
+    Inactive, Score, Action, Verification, Occurrence, StatementCase, InWindow, JudgedReadUntil, RecordedAt
 | summarize Versions=count(), Gaps=sum(LimitedCopies), Covered=sum(Related),
-    take_any(Title, Summary, Category, Severity, At, Inactive, Score, Action, Verification, Occurrence, InWindow)
+    take_any(Title, Summary, Category, Severity, At, Inactive, Score, Action, Verification, Occurrence, StatementCase, InWindow)
     by Kind, Complete, Answer, Id, JudgedReadUntil, RecordedAt
 | order by Kind asc, Answer asc, Id asc, JudgedReadUntil desc, RecordedAt desc
 | extend Latest=Answer and row_number(1, Kind != prev(Kind) or Answer != prev(Answer) or Id != prev(Id)) == 1,

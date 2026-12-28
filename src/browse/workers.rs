@@ -1,4 +1,4 @@
-//! Keep decoding and ranking large pages away from the async HTTP executor.
+//! Keep page decoding and ranking away from the async HTTP executor.
 //! One permit covers the result buffer, worker and JSON encoding, even when
 //! the request that owned the worker disappears during computation.
 use crate::capacity::{ArchiveCapacity, Capacity, Reservation};
@@ -43,6 +43,15 @@ pub(crate) struct Workers {
 }
 
 impl Workers {
+    /// Compact replies are bounded by HTTP admission and their byte ceiling.
+    /// They share CPU capacity without waiting for Triage's larger reads.
+    pub(super) fn compact(&self) -> PagePermit {
+        PagePermit {
+            buffer: None,
+            cpu: self.cpu.clone(),
+        }
+    }
+
     pub(super) async fn reserve(&self) -> Result<PagePermit> {
         let buffer = self
             .buffers
@@ -50,14 +59,14 @@ impl Workers {
             .await
             .ok_or_else(|| CollectionStop::Cancelled.error())?;
         Ok(PagePermit {
-            buffer,
+            buffer: Some(buffer),
             cpu: self.cpu.clone(),
         })
     }
 }
 
 pub(super) struct PagePermit {
-    buffer: Reservation,
+    buffer: Option<Reservation>,
     cpu: Arc<Semaphore>,
 }
 
@@ -102,6 +111,23 @@ mod tests {
             buffers: Capacity::new(1, 1).for_archive(),
             cpu: Arc::new(Semaphore::new(1)),
         }
+    }
+
+    #[tokio::test]
+    async fn compact_answers_share_cpu_without_taking_a_large_buffer() {
+        let workers = one_worker();
+        let held = workers.reserve().await.unwrap();
+        let cpu = workers.cpu.clone();
+        let available = workers
+            .compact()
+            .render(move |_| Ok(cpu.available_permits()))
+            .await
+            .unwrap();
+        assert_eq!(available, 0);
+        assert!(workers.buffers.try_enter().is_none());
+        drop(held);
+        assert!(workers.buffers.try_enter().is_some());
+        assert_eq!(workers.cpu.available_permits(), 1);
     }
 
     #[tokio::test]

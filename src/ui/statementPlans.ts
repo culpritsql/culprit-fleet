@@ -1,81 +1,11 @@
-import type { DerivedStatement } from "../../vendor/culprit/app/src/gen/DerivedStatement";
 import type { NativePlanIdentity } from "../../vendor/culprit/app/src/gen/NativePlanIdentity";
-import type { NativeQueryIdentity } from "../../vendor/culprit/app/src/gen/NativeQueryIdentity";
 import type { ArchiveScope } from "./api";
-import { planReference, samePlanRecord } from "./planArchive";
-import type { QueryStat } from "./archiveTypes";
+import { planReference, samePlanRecord, type PlanArchive } from "./planArchive";
+import type { PlanVariant, QueryStat } from "./archiveTypes";
 import { sameQualifiers, sameQuery } from "./caseFacts";
-import { acceptsIncidentRange } from "./investigationClock";
-import type { ArchiveRange } from "./navigation";
 import type { ArchivePage, RankingSection } from "./publishedPages";
-
-type Period = Pick<ArchiveRange, "from" | "until">;
-
-export type IncidentPlan = {
-  identity: NativePlanIdentity;
-  source?: string;
-  range: ArchiveRange;
-  link: "running" | "historical" | "recorded";
-};
-
-export function samePlan(left: NativePlanIdentity, right: NativePlanIdentity) {
-  return (
-    left.plan_id === right.plan_id &&
-    sameQuery(left.query, right.query) &&
-    sameQualifiers(left.qualifiers, right.qualifiers)
-  );
-}
-
-/** Measured work can be published well after the period it describes. Open the
- * member's own periods at the incident's read cutoff, never at the current time. */
-function recordedRange(periods: { interval: Period }[], cutoff: string): ArchiveRange | null {
-  if (!periods.length) return null;
-  let { from, until } = periods[0].interval;
-  for (const { interval } of periods) {
-    const end = Date.parse(interval.until);
-    if (!(Date.parse(interval.from) < end && end <= Date.parse(cutoff))) return null;
-    if (Date.parse(interval.from) < Date.parse(from)) from = interval.from;
-    if (Date.parse(interval.until) > Date.parse(until)) until = interval.until;
-  }
-  const range = { from, until, recorded_before: cutoff };
-  return acceptsIncidentRange(range) ? range : null;
-}
-
-/** Only explicit query/plan pairs are actionable. In particular a shared
- * statement hash or the current default plan is never a substitute. */
-export function incidentPlans({ history }: DerivedStatement, selection: ArchiveRange) {
-  const targets: IncidentPlan[] = [];
-  if (history?.kind !== "exact" && history?.kind !== "recorded") return targets;
-  const sources = new Set(
-    history.evidence
-      .filter(({ stream }) =>
-        ["query-runtime", "query-definitions", "plan-definitions"].includes(stream),
-      )
-      .map((ref) => ref.source_scope_id),
-  );
-  if (sources.size > 1) return targets;
-  const [source] = sources;
-  function add(
-    query: NativeQueryIdentity,
-    identity: NativePlanIdentity,
-    range: ArchiveRange,
-    link: IncidentPlan["link"],
-  ) {
-    if (!sameQuery(query, identity.query)) return;
-    if (targets.some((item) => samePlan(item.identity, identity))) return;
-    targets.push({ identity, source, range, link });
-  }
-  if (history.kind === "exact" && acceptsIncidentRange(selection)) {
-    for (const { identity, link } of history.plans) add(history.query, identity, selection, link);
-  } else if (history.kind === "recorded" && history.family.basis === "verified-definition") {
-    for (const member of history.family.members) {
-      const range = recordedRange(member.periods, selection.recorded_before);
-      if (!range) continue;
-      for (const plan of member.plans) add(member.query, plan, range, "recorded");
-    }
-  }
-  return targets;
-}
+import { readKey } from "./evidenceIdentity";
+import { samePlan, type MeasuredQuery, type StatementTarget } from "./statementTargets";
 
 function populations(page: ArchivePage) {
   if ("published_view" in page) return page.published_view === "workload" ? page.data.sections : [];
@@ -104,7 +34,12 @@ function matchingVariant(query: QueryStat, identity: NativePlanIdentity) {
 
 type Population = Pick<RankingSection, "source" | "from" | "until" | "plan_references"> &
   Partial<Pick<RankingSection, "population" | "cohort" | "run_end">>;
-type Candidate = { section: Population; query: QueryStat };
+type Candidate = { section: Population & Pick<RankingSection, "queries">; query: QueryStat };
+type Match = Candidate & {
+  archive: PlanArchive;
+  variant: string | null;
+  outcomes?: { normal: PlanVariant; failed: PlanVariant };
+};
 
 // The engine has already identified different outcomes. They must be the
 // only dimension that changes, including in engines that add new qualifiers.
@@ -177,8 +112,41 @@ function sharedMeasurements(matches: Candidate[], identity: NativePlanIdentity, 
   return { normal: normalRun.plan, failed: failedRun.plan };
 }
 
-export function incidentPlanMatch(page: ArchivePage, scope: ArchiveScope, target: IncidentPlan) {
-  const { identity, source, range } = target;
+// This identifies the query's measured plans, not a plan implicated by the
+// diagnosis. A second variant requires the user to choose one explicitly.
+function measuredPlans(
+  { query, section }: Candidate,
+  target: MeasuredQuery,
+  scope: ArchiveScope,
+): Match | undefined {
+  if (
+    query.id !== target.definition ||
+    Date.parse(section.from) !== Date.parse(target.range.from) ||
+    Date.parse(section.until) !== Date.parse(target.range.until)
+  )
+    return;
+  const archive: PlanArchive = { scope, references: {} };
+  const references = { scope, references: section.plan_references };
+  for (const plan of query.plans) {
+    const identity = plan.native_identity;
+    if (!identity || !sameQuery(target.query, identity.query)) continue;
+    if (matchingVariant(query, identity) !== plan.id) continue;
+    const receipt = planReference(references, plan.id);
+    if (!receipt || readKey(receipt) !== target.capture) continue;
+    archive.references[plan.id] = receipt;
+  }
+  if (!Object.keys(archive.references).length) return;
+  const variant = query.plans.length === 1 ? query.plans[0].id : null;
+  return { query, section, archive, variant };
+}
+
+export function matchStatementPlan(
+  page: ArchivePage,
+  scope: ArchiveScope,
+  target: StatementTarget,
+): Match | undefined {
+  const { source, range } = target;
+  const requested = target.link === "measured" ? target.query : target.identity.query;
   const matches = populations(page).flatMap((section) => {
     if (source !== undefined && source !== section.source) return [];
     const start = Date.parse(section.from);
@@ -186,10 +154,18 @@ export function incidentPlanMatch(page: ArchivePage, scope: ArchiveScope, target
     if (!(start < end && start < Date.parse(range.until) && end > Date.parse(range.from)))
       return [];
     return section.queries
-      .filter((query) => query.native_identity && sameQuery(identity.query, query.native_identity))
+      .filter((query) => query.native_identity && sameQuery(requested, query.native_identity))
       .map((query) => ({ section, query }));
   });
   if (!matches.length) return;
+  if (target.link === "measured") {
+    if (matches.length !== 1) return;
+    return measuredPlans(matches[0], target, {
+      connection: scope.connection,
+      resource: scope.resource,
+    });
+  }
+  const { identity } = target;
   const [{ query, section }] = matches;
   const variant = matchingVariant(query, identity);
   if (!variant) return;
@@ -198,6 +174,7 @@ export function incidentPlanMatch(page: ArchivePage, scope: ArchiveScope, target
   const inline = query.plan && query.plan_id === variant;
   const receipt = planReference(archive, variant);
   if (!inline && (!receipt || receipt.source_scope_id !== section.source)) return;
+  if (target.captures && (!receipt || !target.captures.has(readKey(receipt)))) return;
   const outcomes = matches.length > 1 ? sharedMeasurements(matches, identity, variant) : undefined;
   if (matches.length > 1 && !outcomes) return;
   return { query, archive, variant, section, outcomes };

@@ -9,13 +9,15 @@ mod projection;
 mod rows;
 mod signals;
 mod source;
+mod statement_label;
 mod workers;
 mod workload;
 pub(crate) use overview::Request as OverviewRequest;
+use statement_label::statement_label;
 pub(crate) use workers::PagePool;
 use workers::Workers;
 
-use crate::pages::{Purpose, Window};
+use crate::pages::Window;
 use culprit_archive_web::{EvidenceConfig, HttpResponse};
 use culprit_auth::CredentialResolver;
 use culprit_evidence::delivery::contract::Contract;
@@ -77,10 +79,6 @@ impl Browser {
         let Some(purpose) = page.purpose else {
             return Ok(None);
         };
-        if matches!(purpose, Purpose::Answers) && request.after.is_none() {
-            let report = advisors::read(&source, request).await?;
-            return published("advisors", report, source.database_name()).map(Some);
-        }
         let Some((slot, rows)) = Inputs::fetch(&self.workers, purpose, &source, page).await? else {
             return Ok(None);
         };

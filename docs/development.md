@@ -10,7 +10,14 @@
 | Authorize an operation | [operation.rs](../src/archives/operation.rs) checks the resource and permission before dispatch from HTTP or MCP. The connection list exposes the archive reference and whether the UI can request ADX summaries. |
 | Manage work and reuse results | [read.rs](../src/archives/read.rs) coordinates HTTP reads. [dispatch.rs](../src/archives/dispatch.rs) bounds native work. [pages.rs](../src/pages.rs) owns report cache policy. The cache key includes operation, language and the complete request body. |
 | Read ADX summaries | [browse](../src/browse/mod.rs) selects a query for each requested section. [source.rs](../src/browse/source.rs) binds the recovery namespace. [workers.rs](../src/browse/workers.rs) limits large responses and CPU work. Each report owns its query, row decoding and coverage rules. |
+| Open a statement from a finding | [advisors](../src/browse/advisors/statements.rs) validates the published case. [statementTargets.ts](../src/ui/statementTargets.ts) selects its query, interval and capture. [statementPlans.ts](../src/ui/statementPlans.ts) matches the saved workload, and [StatementInspector](../src/ui/StatementInspector.tsx) shares the on-demand read and drawer with incidents. |
 | Verify evidence | The pinned archive service reads incident revisions, originals and exports. Its incident endpoint accepts either a point in time or an explicit range with a cutoff. A compact page can load even when the wider database report exceeds its budget. |
+
+The findings list reserves room for titles and guidance first. A statement preview can skip a parameter declaration, while the inspector keeps the collector’s SQL intact. An explicitly identified plan opens directly. A finding about measured work can instead identify the query definition and its capture. In that case the inspector shows runtime history and waits for a selection if several plans ran. A hash, table name or default plan cannot identify the statement.
+
+[Finding actions](../src/ui/findingStatementActions.ts) combine a sampled request with measured work only when they cite the same query definition, native plan and role, and the sample falls in the recorded period. The inspector uses the recorded period and capture for the lookup. A distinct definition or variant keeps its own action.
+
+[Timeline measurements](../src/ui/timelineMeasurements.ts) prepare the series once per window. The [cursor](../src/ui/useTimelineCursor.ts) tracks the selected time or exact session bar. The [floating readout](../src/ui/TimelineReadout.tsx) shows the original timestamps side by side with their values, so readings a few seconds apart stay distinguishable.
 
 Keep expensive plan and original reads behind the user's selection. A missing measurement must stay unavailable. A missing actor or statement must never become an attribution on the strength of a nearby event.
 

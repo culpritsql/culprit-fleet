@@ -34,6 +34,7 @@ flowchart LR
 ```
 
 - Investigate recorded activity in **ClickHouse + S3** or **Azure Data Explorer + Azure Blob**. Fleet never connects to a production database.
+- Select **Inspect SQL & plan** on a finding to open the statement, waits and recorded execution plan. **Inspect SQL & runtime** shows the measured query history when the finding identifies a query without naming a plan.
 - Connect [multiple regional archives](config/web.regional.example.json) and map Microsoft Entra ID or OIDC claims to individual archives and databases.
 - Give coding agents read-only access to the fleet, incident, workload, and plan comparison tools at `POST /mcp`. The same archive grants apply to both clients.
 

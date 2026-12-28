@@ -8,7 +8,7 @@ use culprit_model::{Result, limits::OperationGuard};
 use culprit_native_collector::collector::{
     analytical::test_support::LocalCaptureFixture,
     delivery::{
-        object_store::ObjectRecoveryStore,
+        object_store::{NativeRecovery, ObjectRecoveryStore},
         recovery::stage_and_commit,
         sink::{DeliveryAttempt, TelemetrySink, VerificationBudget, dispatch_range, verify},
     },
@@ -45,8 +45,9 @@ fn loopback(variable: &str) -> std::result::Result<String, Box<dyn Error>> {
     let port = env::var(variable)?.parse::<u16>()?;
     Ok(format!("http://127.0.0.1:{port}"))
 }
-async fn incident_captures() -> std::result::Result<LocalCaptureFixture, Box<dyn Error>> {
-    let roster = Arc::new(culprit_portable_roster::builtin_roster());
+async fn incident_captures(
+    roster: Arc<culprit_model::Roster>,
+) -> std::result::Result<LocalCaptureFixture, Box<dyn Error>> {
     let analyzer = ChecksSynthesizer::new_in(
         Arc::new(pipeline_in(&[], &roster)),
         "native-browser-acceptance",
@@ -89,7 +90,8 @@ async fn incident_captures() -> std::result::Result<LocalCaptureFixture, Box<dyn
 }
 #[tokio::main]
 async fn main() -> std::result::Result<(), Box<dyn Error>> {
-    let captured = incident_captures()
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
+    let captured = incident_captures(roster.clone())
         .await
         .map_err(|e| format!("seal and analyze original: {e:?}"))?;
     let outbox = captured.outbox.as_ref().expect("sealed fixture");
@@ -119,7 +121,10 @@ async fn main() -> std::result::Result<(), Box<dyn Error>> {
         },
         Arc::new(DisposableKeys),
     )?);
-    let store = Arc::new(ObjectRecoveryStore::create(s3.clone(), contract.clone()).await?);
+    let store = Arc::new(
+        ObjectRecoveryStore::create(NativeRecovery::new(roster), s3.clone(), contract.clone())
+            .await?,
+    );
     let owner = store
         .acquire()
         .await

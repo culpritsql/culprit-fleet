@@ -1,5 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import { around, resource } from "../../demo/estate";
+import {
+  affected,
+  nativePlan,
+  nativeQuery,
+  receipt,
+  recordedIncident,
+  source,
+} from "./recordedStatements";
 import type { Severity } from "../../vendor/culprit/app/src/gen/Severity";
 import type { WarehouseWindowReport } from "../../vendor/culprit/app/src/gen/WarehouseWindowReport";
 import type { WindowPublishedAnalysis } from "../../vendor/culprit/app/src/gen/WindowPublishedAnalysis";
@@ -42,7 +50,10 @@ function capture(base: WindowPublishedAnalysis, position: number, severity: Seve
   return analysis;
 }
 
-async function nativeResults(page: Page) {
+async function nativeResults(
+  page: Page,
+  prepare?: (report: WarehouseWindowReport, purpose: "answers" | "workload") => void,
+) {
   const [{ reference }] = await (await page.request.get(demo + "/api/archive/connections")).json();
   const params = new URLSearchParams({
     revision: reference.revision,
@@ -58,9 +69,14 @@ async function nativeResults(page: Page) {
     return route.fulfill({ json: { query, records: [], gaps: [], qualifications: [] } });
   });
   await page.route("**/api/archive/window", async (route) => {
-    if (route.request().postDataJSON().purpose !== "answers") return route.continue();
+    const { purpose } = route.request().postDataJSON();
+    if (purpose !== "answers" && !(purpose === "workload" && prepare)) return route.continue();
     reads++;
     const report: WarehouseWindowReport = await (await route.fetch()).json();
+    if (purpose === "workload") {
+      prepare?.(report, purpose);
+      return route.fulfill({ json: report });
+    }
     const [base] = report.published;
     report.published = [
       capture(base, 1, "low"),
@@ -69,6 +85,7 @@ async function nativeResults(page: Page) {
       capture(base, 4, "high"),
     ];
     report.next = null;
+    prepare?.(report, "answers");
     return route.fulfill({ json: report });
   });
   await page.goto(
@@ -120,4 +137,37 @@ test("native filters have one empty state and one distinct assessed count for th
   await expect(panel.locator(".diag-card")).toHaveCount(4);
   await expect(panel.getByText("Configuration change", { exact: true })).toBeVisible();
   expect(reads()).toBe(1);
+});
+
+test("a full advisor report resolves its own statement and plan on demand", async ({ page }) => {
+  const { panel, evidence, reads } = await nativeResults(page, (report, purpose) => {
+    if (purpose === "answers") {
+      const statement = affected(recordedIncident());
+      statement.history = {
+        kind: "exact",
+        query: nativeQuery(1),
+        evidence: [receipt(1)],
+        plans: [{ identity: nativePlan(1), link: "running", plan_hash: null }],
+      };
+      report.published[1].findings[0].finding.case.participants.entries[0].statements = [
+        { kind: "suffered", statement },
+      ];
+      return;
+    }
+    if (report.workload.kind !== "evaluated") throw Error("Native workload required");
+    const section = report.workload.analysis.sections[0];
+    section.scope_id = source;
+    const query = section.analysis.workload!.queries.find((row) => row.plan)!;
+    query.native_identity = nativeQuery(1);
+    query.native_plan_identity = nativePlan(1);
+    query.plan_id = "plan-1";
+    query.plans = [];
+  });
+  expect(reads()).toBe(1);
+  const row = panel.locator(".diag-card").filter({ hasText: "Diagnosis 2" });
+  await row.getByRole("button", { name: /Inspect SQL & plan · Statement 1 · Plan ID 101/ }).click();
+  const drawer = page.getByRole("dialog", { name: "Statement inspector" });
+  await expect(drawer.locator(".drawer-plan-stage .pv-root .pc-top").first()).toBeVisible();
+  expect(reads()).toBe(2);
+  expect(evidence).toEqual([]);
 });

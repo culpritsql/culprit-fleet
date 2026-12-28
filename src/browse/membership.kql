@@ -95,8 +95,10 @@ let CheckDeliveries = (
             ValidBatch=Copies == 1 and isnotempty(BatchId) and isnotnull(BatchRows) and BatchRows between (long(0) .. Expected) and RightStream,
             ExpectedBinding=Binding, ExpectedReferences=ReferencesComplete, ExpectedClock=CollectedUntil, ExpectedManifest=ManifestSha256,
             ExpectedOutbox=OutboxId, ExpectedEpoch=OwnerEpoch, ExpectedSequence=CaptureSequence);
+    // Build the lookup from the batch index. Keeping every observation in
+    // the join's hash table can exhaust the read budget on a day of activity.
     let Arrivals = Physical
-        | join kind=leftouter Membership on RangeId, Kind, BatchId
+        | lookup kind=leftouter Membership on RangeId, Kind, BatchId
         | extend Fits=ValidBatch and RowOrdinal >= 1 and RowOrdinal <= BatchRows
             and ResourceKind == "database" and SchemaDigest == pSchema and ReferencesComplete == ExpectedReferences
             and Binding == ExpectedBinding and CollectedUntil == ExpectedClock and ManifestSha256 == ExpectedManifest

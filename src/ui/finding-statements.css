@@ -1,0 +1,80 @@
+.finding-statements {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  max-width: 54rem;
+  margin: 10px 0 4px;
+}
+.finding-statement {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 16px;
+  text-align: left;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+  background: var(--muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+.finding-statement:is(:hover, :focus-visible) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.finding-statement-meta,
+.finding-statement-action {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.finding-statement-meta {
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.finding-statement-meta > span {
+  margin-left: 5px;
+  color: var(--subtle);
+}
+.finding-statement-meta svg,
+.finding-statement-action {
+  color: var(--accent);
+}
+.finding-statement-action {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  font-weight: 600;
+}
+.finding-statement code {
+  grid-column: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font:
+    12px/1.5 ui-monospace,
+    SFMono-Regular,
+    Consolas,
+    monospace;
+}
+@media (max-width: 760px) {
+  .finding-statement {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .finding-statement code {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .finding-statement-action {
+    grid-column: 1;
+    grid-row: auto;
+  }
+}

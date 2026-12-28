@@ -25,12 +25,21 @@ export function InvestigationTimeline({ scope, range, reads }: TimelineProps) {
     history && (!signals || history.history.entries.length > 0 || !history.discovery_complete);
   return (
     <div className="timeline-coverage-stack">
-      {detail.status === "error" && <StateMessage error={detail.message} retry={detail.retry} />}
+      {detail.status === "error" && (
+        <StateMessage error={w.timelineTitle + " · " + detail.message} retry={detail.retry} />
+      )}
       {lookup.status === "error" && <StateMessage error={lookup.message} retry={lookup.retry} />}
       {publications.status === "error" && (
         <StateMessage error={publications.message} retry={publications.retry} />
       )}
-      {detail.status === "loading" && !index && <StateMessage view="timeline" />}
+      {detail.status === "loading" &&
+        (index ? (
+          <small className="timeline-comparison-note" role="status">
+            {w.timelineTitle} · {w.loading}
+          </small>
+        ) : (
+          <StateMessage view="timeline" />
+        ))}
       {index && !history && !index.discovery_complete && <IncidentNote report={index} />}
       <MissionTimeline
         windowReport={report ?? (signals && { telemetry: signals.telemetry })}

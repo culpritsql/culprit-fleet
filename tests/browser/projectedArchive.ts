@@ -35,12 +35,13 @@ export async function projectedArchive(
   page: Page,
   options: {
     changes?: PublishedChange[];
+    findings?: AdvisorPage["findings"];
     includeIncident?: boolean;
     incidentIndex?: (revision?: string) => Pick<IncidentIndex, "incidents" | "earlier">;
     beforeRead?: (request: Read) => Promise<void>;
   } = {},
 ) {
-  const { changes = [], beforeRead } = options;
+  const { changes = [], findings = [], beforeRead } = options;
   const sample = await demoReference(page);
   const reference = { name: "timeline-region", revision: "a".repeat(64) };
   const session = await (await page.request.get(demo + "/api/session")).json();
@@ -115,9 +116,9 @@ export async function projectedArchive(
       partial: false,
       findings_assessed: true,
       findings_incomplete: false,
-      findings_total: 0,
+      findings_total: findings.length,
       inactive_findings: 0,
-      findings: [],
+      findings,
       changes_compared: true,
       changes_incomplete: false,
       changes_total: changes.length,

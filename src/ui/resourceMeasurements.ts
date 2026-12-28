@@ -23,10 +23,14 @@ export function resourceSamples(telemetry: WindowTelemetry | null | undefined, r
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
+export function validResourcePercent(value: number | null): value is number {
+  return value !== null && Number.isFinite(value) && value >= 0;
+}
+
 export function resourceSeries(samples: Sample[], key: Metric) {
   const values = samples.flatMap((sample, index) => {
     const value = sample[key];
-    return value !== null && Number.isFinite(value) && value >= 0
+    return validResourcePercent(value)
       ? [{ at: sample.at, ms: Date.parse(sample.at), index, value }]
       : [];
   });

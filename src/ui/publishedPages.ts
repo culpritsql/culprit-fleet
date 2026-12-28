@@ -2,7 +2,7 @@ import type { Severity } from "../../vendor/culprit/app/src/gen/Severity";
 import type { StatementComparison } from "./StatementChanges";
 import type { StatementOrigin } from "../../vendor/culprit/app/src/gen/StatementOrigin";
 import type { NativeIdentity } from "../../vendor/culprit/app/src/gen/NativeIdentity";
-import type { CollectedWindowSection, QueryStat } from "./archiveTypes";
+import type { CollectedWindowSection, DerivedCase, ParticipantStatement, QueryStat } from "./archiveTypes";
 import type { WarehouseWindowReport } from "../../vendor/culprit/packages/culprit-archive-client/src";
 import type { ChangeEvent } from "../../vendor/culprit/app/src/gen/ChangeEvent";
 import type { TableStat } from "../../vendor/culprit/app/src/gen/TableStat";
@@ -88,6 +88,11 @@ export type PublishedChange = Pick<
 > &
   Partial<Pick<ChangeEvent<unknown>, "action" | "after" | "until">> & { title: string };
 
+export type FindingStatements = {
+  status: DerivedCase["status"];
+  entries: { item: ParticipantStatement; label?: string }[];
+};
+
 export type AdvisorPage = {
   recorded_at: string | null;
   partial: boolean;
@@ -106,6 +111,7 @@ export type AdvisorPage = {
     severity: Severity;
     action: string | null;
     verification: string[];
+    statements?: FindingStatements;
   }[];
   changes: PublishedChange[];
 };

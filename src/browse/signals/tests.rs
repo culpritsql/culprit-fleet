@@ -96,6 +96,39 @@ fn snapshot_coverage_rehearsal_uses_the_production_projection() {
     println!("{query}");
 }
 
+// This query exercises the same full-row comparison, receipt check and
+// session grouping as the real view. Run with --nocapture for the KQL.
+#[test]
+fn signal_replay_rehearsal_uses_the_production_receipts_and_sessions() {
+    let source = include_str!("../signals.kql");
+    let receipts = source
+        .split_once("let Retried =")
+        .unwrap()
+        .1
+        .split_once("let Physical =")
+        .unwrap()
+        .0;
+    let sessions = source
+        .split_once("let Sessions =")
+        .unwrap()
+        .1
+        .split_once("let CounterRows =")
+        .unwrap()
+        .0;
+    let deliveries = include_str!("../membership.kql")
+        .split_once("let CheckDeliveries =")
+        .unwrap()
+        .1;
+    let query = include_str!("replay_cases.kql")
+        .replace("$DELIVERIES", &format!("let CheckDeliveries ={deliveries}"))
+        .replace("$RECEIPTS", &format!("let Retried ={receipts}"))
+        .replace("$SESSIONS", &format!("let Sessions ={sessions}"));
+    assert!(!query.contains('$'));
+    assert!(!query.contains("CulpritActivityV1"));
+    assert!(query.contains("let Physical = UniqueRows"));
+    println!("{query}");
+}
+
 #[test]
 fn only_measured_silence_produces_a_zero_session_sample() {
     let success = page(vec![("capture", capture("a", "activity", 0))]);

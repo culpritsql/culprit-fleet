@@ -1,8 +1,12 @@
-//! A bounded list of published analysis labels. The verified archive still
-//! owns the original evidence and any SQL attached to a recommended action.
-use super::source::{BrowseQuery, BrowseSource, columns};
+//! A bounded list of published analyses and their statement identities.
+//! Plan payloads and original evidence stay on the selected-record read.
+mod statements;
+use super::{
+    source::{BrowseQuery, BrowseSource, columns},
+    workers::check_active,
+};
 use culprit_model::{
-    Digest, ErrorDetail, Result, Severity, UtcInstant,
+    Digest, Engine, ErrorDetail, Result, Roster, Severity, UtcInstant,
     derived_diagnosis::valid_derived_label,
     error_detail::DeliveryProblem,
     events::{EventAction, EventKind, EventSource},
@@ -12,7 +16,9 @@ use culprit_model::{
 use culprit_protocol::{PublishedResourceWindow, WarehouseWindowQuery, is_in_window};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use statements::FindingStatements;
 use std::{collections::BTreeSet, sync::LazyLock};
+use tokio_util::sync::CancellationToken;
 
 const PER_KIND: usize = 100;
 const RESPONSE_BYTES: usize = 2 * 1024 * 1024;
@@ -60,6 +66,8 @@ pub(super) struct Finding {
     pub severity: String,
     pub action: Option<String>,
     pub verification: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    statements: Option<FindingStatements>,
 }
 
 #[derive(Serialize)]
@@ -115,10 +123,22 @@ impl Occurrence {
     }
 }
 
-pub(super) async fn read(
-    source: &BrowseSource,
-    request: &WarehouseWindowQuery,
-) -> Result<Advisors> {
+pub(super) struct Page(Vec<Vec<Value>>);
+
+impl Page {
+    pub(super) fn project(
+        self,
+        window: &PublishedResourceWindow,
+        roster: &Roster,
+        cancel: &CancellationToken,
+    ) -> Result<Advisors> {
+        let report = decode(&self.0, window, roster, cancel);
+        check_active(cancel)?;
+        Ok(report.unwrap_or_else(Advisors::unavailable))
+    }
+}
+
+pub(super) async fn read(source: &BrowseSource, request: &WarehouseWindowQuery) -> Result<Page> {
     request.validate()?;
     let query = BrowseQuery {
         incident_revision: None,
@@ -139,14 +159,16 @@ pub(super) async fn read(
             ("Verification", "string"),
             ("Coverage", "string"),
             ("Occurrence", "string"),
+            ("StatementCase", "string"),
         ]),
         row_limit: RESULT_ROWS,
         byte_limit: RESPONSE_BYTES,
     };
     match source.query(query).await {
-        Ok(table) => Ok(decode(&table.rows, &request.window).unwrap_or_else(Advisors::unavailable)),
+        Ok(table) => Ok(Page(table.rows)),
         Err(error) if error.detail == Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)) => {
-            Ok(Advisors::unavailable())
+            // No coverage row means unavailable, never a successful empty list.
+            Ok(Page(Vec::new()))
         }
         Err(error) => Err(error),
     }
@@ -167,7 +189,13 @@ impl Advisors {
         }
     }
 
-    fn append(&mut self, row: &[Value], window: &PublishedResourceWindow) -> Option<()> {
+    fn append(
+        &mut self,
+        row: &[Value],
+        window: &PublishedResourceWindow,
+        roster: &Roster,
+        engine: &Engine,
+    ) -> Option<()> {
         let [
             kind,
             id,
@@ -180,6 +208,7 @@ impl Advisors {
             verification,
             _,
             occurrence,
+            statement_case,
         ] = row
         else {
             return None;
@@ -208,6 +237,7 @@ impl Advisors {
                     severity: severity.as_str()?.into(),
                     action: label(action.as_str()?),
                     verification: steps.iter().filter_map(|step| label(step)).collect(),
+                    statements: FindingStatements::read(statement_case, roster, engine),
                 });
             }
             "change" if self.coverage.changes_compared && self.changes.len() < PER_KIND => {
@@ -238,17 +268,22 @@ impl Advisors {
     }
 }
 
-fn decode(rows: &[Vec<Value>], window: &PublishedResourceWindow) -> Option<Advisors> {
+fn decode(
+    rows: &[Vec<Value>],
+    window: &PublishedResourceWindow,
+    roster: &Roster,
+    cancel: &CancellationToken,
+) -> Option<Advisors> {
     let mut headers = rows
         .iter()
         .filter(|row| row.first().is_some_and(|kind| kind == "coverage"));
-    let [_, owner, _, _, _, _, at, _, _, coverage, _] = headers.next()?.as_slice() else {
+    let [_, owner, _, _, _, _, at, _, _, coverage, _, _] = headers.next()?.as_slice() else {
         return None;
     };
     if headers.next().is_some() {
         return None;
     }
-    culprit_portable_roster::builtin_roster()
+    let engine = roster
         .require(&serde_json::from_value(owner.clone()).ok()?)
         .ok()?;
     let coverage: Coverage = serde_json::from_str(coverage.as_str()?).ok()?;
@@ -264,7 +299,7 @@ fn decode(rows: &[Vec<Value>], window: &PublishedResourceWindow) -> Option<Advis
         changes: Vec::new(),
     };
     let mut ids = BTreeSet::new();
-    for row in rows {
+    for row in rows.iter().take_while(|_| !cancel.is_cancelled()) {
         let kind = row.first()?.as_str()?;
         if kind == "coverage" {
             continue;
@@ -272,7 +307,7 @@ fn decode(rows: &[Vec<Value>], window: &PublishedResourceWindow) -> Option<Advis
         if !ids.insert((kind, row.get(1)?.as_str()?)) {
             return None;
         }
-        if result.append(row, window).is_none() {
+        if result.append(row, window, roster, &engine).is_none() {
             match kind {
                 "finding" => result.coverage.findings_incomplete = true,
                 "change" => result.coverage.changes_incomplete = true,
@@ -294,13 +329,19 @@ mod tests {
 
     const CLOCK: &str = "2026-01-02T03:04:05Z";
 
+    fn window() -> PublishedResourceWindow {
+        PublishedResourceWindow {
+            from: "2026-01-02T03:00:00Z".into(),
+            until: "2026-01-02T04:00:00Z".into(),
+        }
+    }
+
     fn decode(rows: &[Vec<Value>]) -> Option<Advisors> {
         super::decode(
             rows,
-            &PublishedResourceWindow {
-                from: "2026-01-02T03:00:00Z".into(),
-                until: "2026-01-02T04:00:00Z".into(),
-            },
+            &window(),
+            &culprit_portable_roster::builtin_roster(),
+            &CancellationToken::new(),
         )
     }
 
@@ -324,6 +365,7 @@ mod tests {
             json!("[]"),
             json!(serde_json::to_string(&status).unwrap()),
             json!(""),
+            json!(""),
         ]
     }
 
@@ -338,6 +380,7 @@ mod tests {
             json!(""),
             json!("Review [IX_SubscriberId_ClientId] after 500 executions."),
             json!(r#"["Measure again","Compare 500 executions for tenant = ?."]"#),
+            json!(""),
             json!(""),
             json!(""),
         ]
@@ -362,6 +405,41 @@ mod tests {
             finding.verification[1],
             "Compare 500 executions for tenant = ?."
         );
+    }
+
+    #[test]
+    fn cancellation_cannot_be_published_as_an_empty_or_partial_list() {
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let page = Page(vec![coverage(1, 0), finding("one")]);
+        let roster = culprit_portable_roster::builtin_roster();
+        let error = page.project(&window(), &roster, &cancel).err().unwrap();
+        assert_eq!(
+            error.detail,
+            culprit_model::error_detail::CollectionStop::Cancelled
+                .error()
+                .detail
+        );
+    }
+
+    #[test]
+    fn unreadable_statement_context_does_not_replace_or_suppress_the_finding() {
+        for context in [
+            Value::Null,
+            json!("{"),
+            json!(r#"{"participants":{"entries":[]}}"#),
+        ] {
+            let mut row = finding("q");
+            row[11] = context;
+            let report = decode(&[coverage(1, 0), row]).unwrap();
+            assert!(!report.partial);
+            let item = serde_json::to_value(&report.findings[0]).unwrap();
+            assert_eq!(
+                item["title"],
+                "Page-latch waits on [IX_SubscriberId_ClientId]"
+            );
+            assert!(item.get("statements").is_none());
+        }
     }
 
     #[test]
@@ -439,6 +517,7 @@ mod tests {
             json!("[]"),
             json!(""),
             json!(occurrence.to_string()),
+            json!(""),
         ]
     }
 

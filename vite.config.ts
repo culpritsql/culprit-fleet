@@ -7,6 +7,8 @@ export default defineConfig(({ mode }) => ({
     mode === "demo"
       ? { "import.meta.env.VITE_DEMO_MODE": JSON.stringify("true") }
       : undefined,
+  // Shared UI modules can live in a linked checkout with its own React install.
+  resolve: { dedupe: ["react", "react-dom"] },
   plugins: [react()],
   server: {
     host: "127.0.0.1",

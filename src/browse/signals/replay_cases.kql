@@ -1,0 +1,39 @@
+// Synthetic receipts. Conflicting copies differ only in a field that the UI
+// never requests. A many-owner row still counts as a single observation.
+let pSchema = "fixture";
+let Cases = datatable(RangeId:string, Owners:string, ExpectedComplete:bool, ExpectedValid:bool, ExpectedBlocked:long) [
+    "single", "[]", true, true, 0,
+    "retry", '[{"kind":"session"}]', true, true, 1,
+    "conflict", "[]", false, true, 0,
+    "missing", "[]", false, true, 0,
+    "undeclared", "[]", false, true, 0,
+    "multiple", '[{"kind":"external"},{"kind":"transaction"},{"kind":"session"}]', true, true, 1,
+    "malformed", 'not-an-array', true, false, 0,
+    "lock", "", true, true, 1
+]
+| extend Kind="activity", Binding="identity", CollectedUntil=datetime(2026-01-03T11:00:00Z),
+    ManifestSha256="fixture", ReferencesComplete=true, OutboxId="test", OwnerEpoch=long(1), CaptureSequence=long(1);
+let Headers = Cases
+| extend TableName="sessions", StreamName="activity", Expected=long(1),
+    Batches='[{"delivery_required":true,"table":"sessions","batch_id":"batch","stream":"activity","rows":1}]';
+let Matching = Cases
+| where RangeId != "missing"
+| extend Copies=iff(RangeId in ("retry","conflict"), dynamic([1,2]), dynamic([1]))
+| mv-expand Copy=Copies to typeof(long)
+| project Kind, RangeId, BatchId=iff(RangeId == "undeclared","other","batch"), RowOrdinal=long(1),
+    Binding, CollectedUntil, ResourceKind="database", SchemaDigest=pSchema, ReferencesComplete,
+    ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence,
+    SessionId="7", SessionGeneration="first", Idle=false, WaitingOnLock=RangeId == "lock",
+    OpenTransactions=long(0), WaitOwners=Owners, ElapsedMs=long(1), WaitElapsedMs=long(0), TransactionAgeMs=long(null),
+    OmittedDetail=iff(RangeId == "conflict",Copy,long(1));
+$DELIVERIES
+$RECEIPTS
+let Physical = UniqueRows | project-away OmittedDetail;
+$SESSIONS
+Cases
+| join kind=leftouter (CheckDeliveries(Headers,Physical)) on RangeId, Kind
+| join kind=leftouter Sessions on RangeId
+| extend Passed=coalesce(Complete == ExpectedComplete and (not(Complete) or
+    (ValidSessions == ExpectedValid and tolong(Activity.rows) == 1 and tolong(Activity.active) == 1
+        and tolong(Activity.blocked) == ExpectedBlocked)),false)
+| summarize Total=count(), Passed=countif(Passed), Failed=make_set_if(RangeId,not(Passed))

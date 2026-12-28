@@ -12,12 +12,20 @@
 | extend Used=row_cumsum(iff(Cost <= ListBytes, Cost, 0), Kind != prev(Kind))
 | extend Fits=Cost <= ListBytes and Used <= ListBytes
 | extend Incomplete=Incomplete or (Candidate and not(Fits))
+// Reserve every visible label first. Spend only the remaining finding bytes
+// on statement context in priority order. A long statement never drops a row.
+| extend ContextBytes=iff(Candidate and Fits and isnotempty(StatementCase),
+    string_size(tostring(pack_array(StatementCase))), 0)
+| extend ContextUsed=row_cumsum(iff(ContextBytes <= ListBytes,ContextBytes,0))
+| extend Item=bag_merge(Item,bag_pack("contextBytes",ContextUsed,"statementCase",
+    iff(ContextBytes <= ListBytes and ContextUsed <= ListBytes,StatementCase,"")))
 | summarize LastAt=maxif(RecordedAt,Complete and Covered > 0),
     Findings=countif(Kind == "finding" and Visible), Changes=countif(Kind == "change" and Visible),
     InactiveCount=countif(Latest and Kind == "finding" and Versions == 1 and Inactive),
     FindingGaps=countif(Kind == "finding" and Incomplete), ChangeGaps=countif(Kind == "change" and Incomplete),
     Assessed=countif(Kind == "finding" and Complete),
     Compared=countif(Kind == "change" and Complete and Covered > 0 and not(ComparisonGap)),
+    LabelBytes=sumif(Cost,Kind == "finding" and Candidate and Fits),
     Items=make_list_if(Item,Candidate and Fits)
 | extend Status=tostring(bag_pack("findings_assessed",Assessed > 0,"changes_compared",Compared > 0,
         "findings_total",Findings,"changes_total",Changes,"inactive_findings",InactiveCount,
@@ -29,4 +37,5 @@
     Severity=tostring(Listed["severity"]),
     At=iff(Position == 0,tostring(LastAt),tostring(Listed["at"])), Action=tostring(Listed["action"]),
     Verification=iff(Position == 0,"[]",tostring(Listed["verification"])),
-    Coverage=iff(Position == 0,Status,""), Occurrence=tostring(Listed["occurrence"])
+    Coverage=iff(Position == 0,Status,""), Occurrence=tostring(Listed["occurrence"]),
+    StatementCase=iff(tolong(Listed["contextBytes"]) + LabelBytes <= ListBytes,tostring(Listed["statementCase"]),"")

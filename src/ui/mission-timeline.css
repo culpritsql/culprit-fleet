@@ -36,18 +36,6 @@
   border-radius: 0;
 }
 
-.corr-strip .corr-floating-tooltip {
-  width: min(295px, calc(100% - 24px));
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.corr-strip .corr-tooltip-event,
-.corr-strip .corr-tooltip-metrics {
-  white-space: normal;
-  flex-wrap: wrap;
-}
-
 .corr-strip .corr-track-events {
   overflow: visible;
 }
@@ -263,55 +251,6 @@
 .corr-strip .corr-marker:is(:focus-visible, :hover, [aria-expanded="true"]) > span {
   outline: 2px solid currentColor;
   outline-offset: 2px;
-}
-
-.corr-strip .corr-event-list {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  padding: 8px 12px;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  font-size: 13px;
-}
-
-.corr-event-list ol {
-  margin: 0;
-  padding: 0;
-  max-height: 230px;
-  overflow: auto;
-  flex: 1;
-}
-
-.corr-event-list li {
-  display: flex;
-  align-items: baseline;
-  padding: 6px 0;
-  gap: 9px;
-  overflow-wrap: anywhere;
-}
-
-.corr-event-list li > svg {
-  color: var(--marker-color);
-  flex: none;
-}
-.corr-event-list small,
-.corr-strip .corr-tooltip-event small,
-.corr-strip .corr-tooltip-session small {
-  display: block;
-  width: 100%;
-  color: var(--subtle);
-  font-size: 11px;
-  font-weight: normal;
-  margin-top: 3px;
-}
-
-.corr-strip .corr-tooltip-session {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 10px;
 }
 
 .timeline-comparison-note {

@@ -3,7 +3,7 @@ import type { WarehouseArtifactReport } from "../../vendor/culprit/app/src/gen/W
 import type { ArchiveScope } from "./api";
 import type { CollectedWindowSection } from "./archiveTypes";
 import { sameDatabase } from "./archiveAccess";
-import { evidenceKey } from "./evidenceIdentity";
+import { sameDefinitionRecord } from "./evidenceIdentity";
 
 export type PlanArchive = {
   scope: ArchiveScope;
@@ -23,17 +23,7 @@ export function planReference(
 }
 
 export function samePlanRecord(a: DiagnosticEvidenceRef, b: DiagnosticEvidenceRef) {
-  return (
-    a.stream === "plan-definitions" &&
-    evidenceKey(a) === evidenceKey(b) &&
-    a.native_key.kind === "plan-definition" &&
-    b.native_key.kind === a.native_key.kind &&
-    a.native_key.data === b.native_key.data &&
-    a.manifest_sha256 === b.manifest_sha256 &&
-    a.representation_version === b.representation_version &&
-    a.record_id === b.record_id &&
-    a.payload_sha256 === b.payload_sha256
-  );
+  return a.stream === "plan-definitions" && sameDefinitionRecord(a, b);
 }
 
 /** Recovery needs a gap for the one requested physical row. The warehouse

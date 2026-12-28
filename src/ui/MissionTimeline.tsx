@@ -1,115 +1,53 @@
 import {
   percent,
   position,
-  stampMs,
   timelineEvents,
-  eventTime,
   type TimelineProps,
-  type TimelineEvent,
   type Period,
 } from "./timelineEvents";
 import { TimelineMarkers } from "./TimelineMarkers";
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useMemo, useState, type ReactNode } from "react";
 import { Activity, ChevronDown, ChevronUp, Cpu, Layers, Users, ZoomIn } from "lucide-react";
-import { navigate, rangeUrl, spaClick, type ArchiveRange } from "./navigation";
-import { AxisTimes, hasBlocking, sessionObservation } from "./SessionActivity";
-import {
-  resourceCeiling,
-  resourcePercent,
-  resourceSamples,
-  resourceSeries,
-  waitIntervals,
-} from "./resourceMeasurements";
-import { quantity, shortTime, stamp, waitTone } from "./shared";
+import { rangeUrl, spaClick } from "./navigation";
+import { AxisTimes } from "./SessionActivity";
+import { resourcePercent } from "./resourceMeasurements";
+import { telemetryLanes, type Lanes, type Bucket } from "./timelineMeasurements";
+import { TimelineReadout } from "./TimelineReadout";
+import { useTimelineCursor } from "./useTimelineCursor";
+import { quantity, shortTime, stamp } from "./shared";
 import { w } from "./i18n";
 import "./mission-timeline.css";
 
-type Bucket = Period & { ms: number; segments: { tone: string; ms: number }[] };
-type Brush = [number, number];
-
 const GRID = [25, 50, 75];
 const MIN_ZOOM_MS = 60_000;
-const MIN_DRAG_PX = 8;
-const SAMPLE_HIT_PX = 8;
 const duration = (range: Period) => range.until - range.from;
 
-function telemetryLanes(report: TimelineProps["windowReport"], range: ArchiveRange) {
-  const samples = resourceSamples(report?.telemetry, range);
-  const series = [
-    { label: "CPU", tone: "cpu", stats: resourceSeries(samples, "cpu_pct") },
-    { label: "MEM", tone: "mem", stats: resourceSeries(samples, "memory_pct") },
-    { label: "I/O", tone: "io", stats: resourceSeries(samples, "data_io_pct") },
-  ].flatMap(({ stats, label, tone }) => (stats ? [{ stats, label, tone }] : []));
-  const ceiling = resourceCeiling(Math.max(0, ...series.map(({ stats }) => stats.peak)));
-  const start = Date.parse(range.from);
-  const end = Date.parse(range.until);
-  // Do not attribute a whole native counter interval to a small overlap.
-  const inside = (bucket: Bucket) =>
-    bucket.from >= start &&
-    bucket.until <= end &&
-    bucket.from < bucket.until &&
-    bucket.ms > 0 &&
-    Number.isFinite(bucket.ms);
-  const waits = waitIntervals(report?.telemetry, range)
-    .map((interval) => {
-      const segments = interval.waits
-        .filter((entry) => entry.wait_ms > 0)
-        .map((entry) => ({
-          tone: waitTone(entry.category),
-          ms: entry.wait_ms,
-        }));
-      return {
-        from: Date.parse(interval.from),
-        until: Date.parse(interval.until),
-        ms: segments.reduce((sum, entry) => sum + entry.ms, 0),
-        segments,
-      };
-    })
-    .filter(inside);
-  const workload = report?.workload;
-  const timeline =
-    workload?.kind === "evaluated" && workload.analysis.sections.length === 1
-      ? workload.analysis.sections[0].analysis.workload?.timeline
-      : null;
-  const execution =
-    timeline?.starts
-      .flatMap((from, index) => {
-        const ms = timeline.time_ms[index];
-        return ms == null
-          ? []
-          : [
-              {
-                from: Date.parse(from),
-                until: Date.parse(timeline.starts[index + 1] ?? timeline.end),
-                ms,
-                segments: [{ tone: "cpu", ms }],
-              },
-            ];
-      })
-      .filter(inside) ?? [];
-  const activity = (report?.telemetry?.activity ?? [])
-    .map(sessionObservation)
-    .filter((sample) => sample.ms >= start && sample.ms < end);
-  return { samples, series, ceiling, waits, execution, activity };
-}
-
-type Lanes = ReturnType<typeof telemetryLanes>;
-
 function ActivityLane({
-  observations,
+  sessions,
   range,
   cursor,
 }: {
-  observations: Lanes["activity"];
+  sessions: Lanes["sessions"];
   range: Period;
   cursor: ReactNode;
 }) {
-  const peak = observations.reduce(
-    (value, { point }) =>
-      Math.max(value, point.active_sessions, point.blocked_sessions, point.waiting_on_lock_sessions),
-    0,
+  const { bars, peak } = sessions;
+  const marks = useMemo(
+    () =>
+      bars.map(({ ms, count, blocked }, index) => {
+        const ratio = position(range, ms);
+        return (
+          <i
+            key={index}
+            className={blocked ? "blocked" : ""}
+            data-sample-ratio={ratio}
+            style={{ left: percent(ratio), height: percent(count / Math.max(peak, 1)) }}
+          />
+        );
+      }),
+    [bars, peak, range],
   );
-  if (!peak && !observations.some(hasBlocking)) return null;
+  if (!marks.length) return null;
   return (
     <div className="corr-row">
       <div className="corr-label">
@@ -122,29 +60,14 @@ function ActivityLane({
         </small>
       </div>
       <div className="corr-track corr-sessions">
-        {observations.map((sample, index) => {
-          const { ms, point } = sample;
-          const count = Math.max(
-            point.active_sessions,
-            point.blocked_sessions,
-            point.waiting_on_lock_sessions,
-          );
-          if (!count && !hasBlocking(sample)) return null;
-          return (
-            <i
-              key={index}
-              className={hasBlocking(sample) ? "blocked" : ""}
-              style={{ left: percent(position(range, ms)), height: percent(count / Math.max(peak, 1)) }}
-            />
-          );
-        })}
+        {marks}
         {cursor}
       </div>
     </div>
   );
 }
 
-function Curves({ lanes, range }: { lanes: Lanes; range: Period }) {
+const Curves = memo(function Curves({ lanes, range }: { lanes: Lanes; range: Period }) {
   const x = (ms: number) => 1000 * position(range, ms);
   const y = (value: number) => 52 - (value / lanes.ceiling) * 48;
   return (
@@ -168,7 +91,7 @@ function Curves({ lanes, range }: { lanes: Lanes; range: Period }) {
       ))}
     </svg>
   );
-}
+});
 
 function CumulativeTime({
   buckets,
@@ -202,9 +125,6 @@ function CumulativeTime({
               width: percent(duration(bucket) / duration(range)),
               height: percent(bucket.ms / peak),
             }}
-            title={
-              stampMs(bucket.from) + " – " + stampMs(bucket.until) + " · " + quantity(bucket.ms) + " ms"
-            }
           >
             {bucket.segments.map((seg, i) => (
               <span key={i} className={"corr-seg seg-" + seg.tone} style={{ flex: seg.ms }} />
@@ -217,114 +137,13 @@ function CumulativeTime({
   );
 }
 
-type Hover = { ratio: number; width: number; offset: number };
-
-function HoverDetails({
-  lanes,
-  events,
-  hover,
-  range,
-}: {
-  lanes: Lanes;
-  events: TimelineEvent[];
-  hover: Hover;
-  range: Period;
-}) {
-  const ms = range.from + hover.ratio * duration(range);
-  const tolerance = (duration(range) * SAMPLE_HIT_PX) / hover.width;
-  const containing = (interval: Period) => interval.from <= ms && ms < interval.until;
-  const wait = lanes.waits.find(containing);
-  const execution = lanes.execution.find(containing);
-  const matching = events.filter((item) => Math.abs(item.at - ms) <= tolerance || containing(item));
-  const activity = lanes.activity.reduce<(typeof lanes.activity)[number] | null>((best, sample) => {
-    const distance = Math.abs(sample.ms - ms);
-    return distance <= tolerance && (!best || distance < Math.abs(best.ms - ms)) ? sample : best;
-  }, null);
-  const nearest = lanes.samples.reduce<(typeof lanes.samples)[number] | null>((best, sample) => {
-    const distance = Math.abs(Date.parse(sample.at) - ms);
-    if (distance > tolerance || (best && Math.abs(Date.parse(best.at) - ms) < distance)) return best;
-    return sample;
-  }, null);
-  const values =
-    nearest &&
-    [
-      ["CPU", nearest.cpu_pct],
-      ["MEM", nearest.memory_pct],
-      ["I/O", nearest.data_io_pct],
-    ].flatMap(([label, value]) =>
-      typeof value === "number" && Number.isFinite(value) ? [label + " " + resourcePercent(value)] : [],
-    );
-  return (
-    <div className="corr-floating-tooltip panel" style={{ left: hover.offset }}>
-      <strong>{nearest && values?.length ? stamp(nearest.at) : stampMs(ms)}</strong>
-      {values && (
-        <div className="corr-tooltip-metrics">
-          {values.map((text) => (
-            <span key={text}>{text}</span>
-          ))}
-        </div>
-      )}
-      {wait && (
-        <div>
-          {w.timelineWait} {quantity(wait.ms)} ms
-        </div>
-      )}
-      {execution && (
-        <div>
-          {w.timelineExecution} {quantity(execution.ms)} ms
-        </div>
-      )}
-      {activity &&
-        (activity.complete || activity.point.active_sessions > 0 || hasBlocking(activity)) && (
-          <div className="corr-tooltip-session">
-            <small>{stampMs(activity.ms)}</small>
-            {(activity.complete || activity.point.active_sessions > 0) && (
-              <span>
-                {w.activityActive} {activity.point.active_sessions}
-              </span>
-            )}
-            {(activity.complete || activity.point.blocked_sessions > 0) && (
-              <span>
-                {w.activityBlocked} {activity.point.blocked_sessions}
-              </span>
-            )}
-            {activity.point.waiting_on_lock_sessions > 0 && (
-              <span>
-                {w.activityLockWait} {activity.point.waiting_on_lock_sessions}
-              </span>
-            )}
-          </div>
-        )}
-      {matching.slice(0, 3).map((event) => (
-        <div key={event.id} className="corr-tooltip-event">
-          {event.label}
-          <small>{eventTime(event)}</small>
-        </div>
-      ))}
-      {matching.length > 3 && <small>+{matching.length - 3}</small>}
-    </div>
-  );
-}
-
-function focusAt(clientX: number, container: HTMLElement): Hover | null {
-  const rect = container.querySelector(".corr-track")?.getBoundingClientRect();
-  if (!rect || rect.width <= 0 || clientX < rect.left || clientX > rect.right) return null;
-  const bounds = container.getBoundingClientRect();
-  const margin = Math.min(163, bounds.width / 2);
-  return {
-    ratio: (clientX - rect.left) / rect.width,
-    width: rect.width,
-    offset: Math.min(bounds.width - margin, Math.max(margin, clientX - bounds.left)),
-  };
-}
-
 export function MissionTimeline(props: TimelineProps) {
   const { range, windowReport } = props;
   const [collapsed, setCollapsed] = useState(false);
-  const [hover, setHover] = useState<Hover | null>(null);
-  const [brush, setBrush] = useState<Brush | null>(null);
-  const start = useRef<number | null>(null);
-  const bounds = { from: Date.parse(range.from), until: Date.parse(range.until) };
+  const bounds = useMemo(
+    () => ({ from: Date.parse(range.from), until: Date.parse(range.until) }),
+    [range.from, range.until],
+  );
   const span = duration(bounds);
   const lanes = useMemo(
     () => telemetryLanes(windowReport, range),
@@ -341,22 +160,17 @@ export function MissionTimeline(props: TimelineProps) {
       bounds.until,
     ],
   );
-  const tracks = [lanes.series, lanes.waits, lanes.execution, events].filter((lane) => lane.length);
-  const hasActivity = lanes.activity.some(
-    (sample) => sample.point.active_sessions > 0 || hasBlocking(sample),
+  const hasData = [lanes.series, lanes.waits, lanes.execution, lanes.sessions.bars, events].some(
+    (lane) => lane.length,
   );
-  if (!Number.isFinite(span) || span <= 0 || (!tracks.length && !hasActivity)) return null;
   const zoom = (from: number, until: number) =>
     rangeUrl({
       from: new Date(bounds.from + from * span).toISOString(),
       until: new Date(bounds.from + until * span).toISOString(),
       recorded_before: range.recorded_before,
     });
-  const reset = () => {
-    start.current = null;
-    setHover(null);
-    setBrush(null);
-  };
+  const { hover, brush, reset, inspect, pinned, handlers } = useTimelineCursor(range, zoom);
+  if (!Number.isFinite(span) || span <= 0 || !hasData) return null;
   const cursor = (
     <>
       {GRID.map((ratio) => (
@@ -410,40 +224,13 @@ export function MissionTimeline(props: TimelineProps) {
         </div>
       </header>
       {!collapsed && (
-        <div
-          className="corr-body"
-          onPointerMove={(e) => {
-            const point = focusAt(e.clientX, e.currentTarget);
-            setHover(point);
-            if (start.current !== null && point) {
-              setBrush([Math.min(start.current, point.ratio), Math.max(start.current, point.ratio)]);
-            }
-          }}
-          onPointerDown={(e) => {
-            if (e.button !== 0 || !(e.target as Element).closest(".corr-track")) return;
-            start.current = focusAt(e.clientX, e.currentTarget)?.ratio ?? null;
-          }}
-          onPointerUp={(e) => {
-            const point = focusAt(e.clientX, e.currentTarget);
-            if (
-              start.current !== null &&
-              point &&
-              Math.abs(point.ratio - start.current) * point.width >= MIN_DRAG_PX
-            ) {
-              navigate(
-                zoom(Math.min(start.current, point.ratio), Math.max(start.current, point.ratio)),
-                { preserveScroll: true },
-              );
-            }
-            reset();
-          }}
-          onPointerCancel={reset}
-          onPointerLeave={reset}
-        >
-          {hover && !brush && (
-            <HoverDetails lanes={lanes} events={events} hover={hover} range={bounds} />
-          )}
-          <CumulativeTime buckets={lanes.waits} title={w.timelineWait} range={bounds} cursor={cursor} />
+        <div className="corr-body" {...handlers}>
+          <CumulativeTime
+            buckets={lanes.waits}
+            title={w.timelineWait}
+            range={bounds}
+            cursor={cursor}
+          />
           <CumulativeTime
             buckets={lanes.execution}
             title={w.timelineExecution}
@@ -465,9 +252,16 @@ export function MissionTimeline(props: TimelineProps) {
               </div>
             </div>
           )}
-          <ActivityLane observations={lanes.activity} range={bounds} cursor={cursor} />
+          <ActivityLane sessions={lanes.sessions} range={bounds} cursor={cursor} />
           {events.length > 0 && (
-            <TimelineMarkers events={events} range={bounds} selection={range} cursor={cursor} />
+            <TimelineMarkers
+              events={events}
+              range={bounds}
+              cursor={cursor}
+              selection={range}
+              inspect={inspect}
+              pinned={pinned}
+            />
           )}
           <div className="corr-axis-row">
             <span className="corr-axis-hint">{w.timelineDrag}</span>
@@ -484,6 +278,16 @@ export function MissionTimeline(props: TimelineProps) {
                 })}
             </div>
           </div>
+          {hover && !brush && (
+            <TimelineReadout
+              lanes={lanes}
+              events={events}
+              hover={hover}
+              range={bounds}
+              selection={range}
+              dismiss={reset}
+            />
+          )}
         </div>
       )}
     </section>

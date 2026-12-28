@@ -2,6 +2,7 @@ import type { DerivedStatement } from "../../vendor/culprit/app/src/gen/DerivedS
 import type { DiagnosticEvidenceRef } from "../../vendor/culprit/app/src/gen/DiagnosticEvidenceRef";
 import type { NativeQueryIdentity } from "../../vendor/culprit/app/src/gen/NativeQueryIdentity";
 import type { DerivedCase, Participant, ParticipantStatement, QueryStat } from "./archiveTypes";
+import { w, type Words } from "./i18n";
 import { evidenceKey } from "./evidenceIdentity";
 
 export const attribution = {
@@ -15,16 +16,16 @@ export const attribution = {
 } satisfies Record<DerivedCase["status"], string>;
 
 const statementRole = {
-  possible: "Possible statement",
-  suffered: "Affected statement",
-  current: "Current statement",
-  previous: "Previous statement",
-  "in-ring": "Wait cycle participant",
-  "in-line": "Waiting in a blocking chain",
-  supported: "Candidate statement",
-  disputed: "Disputed attribution",
-  responsible: "Responsible statement",
-} satisfies Record<ParticipantStatement["kind"] | "possible", string>;
+  possible: "possibleStatement",
+  suffered: "affectedStatement",
+  current: "currentStatement",
+  previous: "previousStatement",
+  "in-ring": "waitCycleStatement",
+  "in-line": "blockingWaitStatement",
+  supported: "candidateStatement",
+  disputed: "disputedStatement",
+  responsible: "responsibleStatement",
+} satisfies Record<ParticipantStatement["kind"] | "possible", keyof Words>;
 
 /** Match AnsweredStatementKind::in_case. Proof for one wait may not settle the whole case. */
 export function statementVerdict(status: DerivedCase["status"], item?: ParticipantStatement) {
@@ -34,21 +35,21 @@ export function statementVerdict(status: DerivedCase["status"], item?: Participa
   } else if (kind === "responsible" && status !== "statement-confirmed") {
     kind = "supported";
   }
-  let label = statementRole[kind];
+  let label = w[statementRole[kind]];
   if (item) {
     const { sql, code } = statementOf(item);
     const batch =
       sql.state !== "available" &&
       code?.content.kind === "batch" &&
       code.content.text.state === "available";
-    if (batch && kind === "supported") label = "Candidate batch";
-    if (batch && kind === "in-ring") label = "Batch in a wait cycle";
+    if (batch && kind === "supported") label = w.candidateBatch;
+    if (batch && kind === "in-ring") label = w.waitCycleBatch;
     if (
       kind === "responsible" &&
       item.kind === "responsible" &&
       item.statement.proof.kind === "measured-work"
     ) {
-      label = "Responsible for measured work";
+      label = w.measuredStatement;
     }
   }
   return { kind, label };
