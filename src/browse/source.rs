@@ -39,7 +39,15 @@ const ROOT_REUSE: Duration = Duration::from_secs(30);
 // exactly one read and never survives a scope change or cancelled request.
 pub(crate) struct BrowseSource {
     archive: Arc<BrowseArchive>,
-    name: OnceLock<Option<String>>,
+    display: OnceLock<DisplayedDatabase>,
+}
+
+// A retry belongs to the same read. Check the selector even when the name
+// is absent or two databases happen to share the same name.
+#[derive(PartialEq, Eq)]
+struct DisplayedDatabase {
+    selector: PublishedResourceSelector,
+    name: Option<String>,
 }
 
 pub(super) struct BrowseArchive {
@@ -84,7 +92,7 @@ impl BrowseArchive {
     pub(super) fn read(self: &Arc<Self>) -> BrowseSource {
         BrowseSource {
             archive: Arc::clone(self),
-            name: OnceLock::new(),
+            display: OnceLock::new(),
         }
     }
 
@@ -237,7 +245,7 @@ impl BrowseArchive {
 
 impl BrowseSource {
     pub(super) fn database_name(&self) -> Option<&str> {
-        self.name.get()?.as_deref()
+        self.display.get()?.name.as_deref()
     }
 
     #[cfg(test)]
@@ -249,10 +257,15 @@ impl BrowseSource {
         let selector = query.selector;
         let mut table = self.archive.execute(query, &[]).await?;
         if let Some(selector) = selector {
-            let name = display::extract(&mut table, selector)?;
-            self.name
-                .set(name)
-                .map_err(|_| DeliveryProblem::Integrity.error())?;
+            let database = DisplayedDatabase {
+                selector: selector.clone(),
+                name: display::extract(&mut table, selector)?,
+            };
+            if let Err(retry) = self.display.set(database)
+                && self.display.get() != Some(&retry)
+            {
+                return Err(DeliveryProblem::Integrity.error());
+            }
         }
         Ok(table)
     }
@@ -317,8 +330,12 @@ mod tests {
         state::{ROOT_KEY, Root},
         transport::ObjectRead,
     };
-    use culprit_protocol::IncidentDatabaseSelector;
+    use culprit_protocol::{
+        IncidentDatabaseSelector, PublishedResourceWindow, WarehouseWindowQuery,
+        WarehouseWindowView,
+    };
     use std::{
+        collections::VecDeque,
         io::Cursor,
         sync::{
             Mutex as SyncMutex,
@@ -326,11 +343,19 @@ mod tests {
         },
     };
 
+    type ResponseRows = Vec<Vec<serde_json::Value>>;
+
     struct Archive {
         root: SyncMutex<Root>,
         reads: AtomicUsize,
         requests: SyncMutex<Vec<QueryRequest>>,
-        next_rows: SyncMutex<Vec<Vec<serde_json::Value>>>,
+        responses: SyncMutex<VecDeque<ResponseRows>>,
+    }
+
+    impl Archive {
+        fn respond(&self, rows: ResponseRows) {
+            self.responses.lock().unwrap().push_back(rows);
+        }
     }
 
     #[async_trait::async_trait]
@@ -360,7 +385,12 @@ mod tests {
             self.requests.lock().unwrap().push(request);
             Ok(QueryTable {
                 columns,
-                rows: std::mem::take(&mut *self.next_rows.lock().unwrap()),
+                rows: self
+                    .responses
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .unwrap_or_default(),
                 response_bytes: 256,
             })
         }
@@ -379,7 +409,7 @@ mod tests {
             root: SyncMutex::new(Root::new(contract.clone()).unwrap()),
             reads: AtomicUsize::new(0),
             requests: SyncMutex::default(),
-            next_rows: SyncMutex::default(),
+            responses: SyncMutex::default(),
         });
         let source = Arc::new(BrowseArchive {
             client: archive.clone(),
@@ -487,6 +517,68 @@ mod tests {
         );
     }
 
+    fn proof(name: &str) -> serde_json::Value {
+        let display =
+            json!({"engine":"mssql","name":name,"target_json":null,"resource":"d".repeat(64)});
+        json!(display.to_string())
+    }
+
+    #[tokio::test]
+    async fn signal_replay_verifies_both_responses_at_the_original_database_and_cutoff() {
+        let (source, archive) = fixture();
+        let bounds = browse(None);
+        let request = WarehouseWindowQuery {
+            resource: PublishedResourceSelector {
+                namespace_id: source.namespace_id().await.unwrap(),
+                database: IncidentDatabaseSelector::from_key(&"a".repeat(64)).unwrap(),
+            },
+            window: PublishedResourceWindow {
+                from: bounds.from.into(),
+                until: bounds.until.into(),
+            },
+            as_of: bounds.as_of.into(),
+            view: WarehouseWindowView::CompatibleWorkload,
+            page_rows: 1,
+            after: None,
+        };
+        archive.respond(vec![vec![json!("replay"), json!(""), proof("Orders")]]);
+        archive.respond(vec![vec![
+            json!("capture"),
+            json!("verified"),
+            proof("Orders"),
+        ]]);
+        let rows = crate::browse::signals::read(&source, &request)
+            .await
+            .unwrap();
+        assert_eq!(rows, [("capture".to_owned(), "verified".to_owned())]);
+        assert_eq!(source.database_name(), Some("Orders"));
+        let requests = archive.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].parameters, requests[1].parameters);
+        assert_ne!(requests[0].text, requests[1].text);
+        assert_eq!(archive.reads.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_retry_cannot_change_the_selected_database_or_its_display_name() {
+        let (source, archive) = fixture();
+        let selector = PublishedResourceSelector {
+            namespace_id: source.namespace_id().await.unwrap(),
+            database: IncidentDatabaseSelector::from_key(&"a".repeat(64)).unwrap(),
+        };
+        archive.respond(vec![vec![json!("first"), proof("Orders")]]);
+        source.query(browse(Some(&selector))).await.unwrap();
+        archive.respond(vec![vec![json!("changed"), proof("Inventory")]]);
+        assert!(source.query(browse(Some(&selector))).await.is_err());
+        let other = PublishedResourceSelector {
+            database: IncidentDatabaseSelector::from_key(&"b".repeat(64)).unwrap(),
+            ..selector
+        };
+        archive.respond(vec![vec![json!("other"), proof("Orders")]]);
+        assert!(source.query(browse(Some(&other))).await.is_err());
+        assert_eq!(source.database_name(), Some("Orders"));
+    }
+
     #[tokio::test]
     async fn a_database_name_belongs_only_to_the_read_that_published_it() {
         let (first, archive) = fixture();
@@ -495,9 +587,7 @@ mod tests {
             namespace_id: first.namespace_id().await.unwrap(),
             database: IncidentDatabaseSelector::from_key(&"a".repeat(64)).unwrap(),
         };
-        let proof =
-            json!({"engine":"mssql","name":"Orders","target_json":null,"resource":"d".repeat(64)});
-        *archive.next_rows.lock().unwrap() = vec![vec![json!("result"), json!(proof.to_string())]];
+        archive.respond(vec![vec![json!("result"), proof("Orders")]]);
         let table = first.query(browse(Some(&selector))).await.unwrap();
         assert_eq!(table.rows, vec![vec![json!("result")]]);
         assert_eq!(first.database_name(), Some("Orders"));
