@@ -379,11 +379,7 @@ test("an incomplete history cannot imply a clean window or a verified manifest",
   await expect(bars.first()).toHaveAttribute("style", /left: 25%; width: 0.5%/);
 });
 
-test("the floating readout aligns both sample clocks and follows the exact activity bar on a busy time axis", async ({
-  page,
-}) => {
-  const archive = await projectedArchive(page, { incidentIndex: () => ({ incidents: [] }) });
-  const day = { ...bounds, from: at(600 - 86_400) };
+async function captureActivity(page: Page, pending?: Promise<void>) {
   const activity = (when: number, active: number) => ({
     native_clock: { kind: "interval", from: at(when), until: at(when + 1) },
     active_sessions: active,
@@ -393,6 +389,7 @@ test("the floating readout aligns both sample clocks and follows the exact activ
   });
   await page.route("**/api/archive/window", async (route) => {
     if (route.request().postDataJSON().purpose !== "timeline") return route.fallback();
+    await pending;
     return route.fulfill({
       json: {
         published_view: "signals",
@@ -413,6 +410,58 @@ test("the floating readout aligns both sample clocks and follows the exact activ
       },
     });
   });
+}
+
+test("late measurements do not displace the incident or imply an observed zero", async ({ page }) => {
+  const signals = Promise.withResolvers<void>();
+  const totals = Promise.withResolvers<void>();
+  const archive = await projectedArchive(page, {
+    includeIncident: true,
+    totals: {
+      incomplete: false,
+      intervals: [-7200, -3600].map((second) => ({
+        from: at(second),
+        until: at(second + 3600),
+        runtime: { executions: 10, duration_ms: 500 },
+        waits: [{ name: "Lock", class: "lock", ms: 14 }],
+      })),
+    },
+    async beforeRead({ purpose }) {
+      if (purpose === "query-totals") await totals.promise;
+    },
+  });
+  await captureActivity(page, signals.promise);
+  const title = page.locator(".episode-case h2").first();
+  const top = () => title.evaluate((node) => node.getBoundingClientRect().top);
+  const chart = page.locator(".corr-strip");
+  try {
+    await archive.open("incident", { ...bounds, from: at(-10_800) });
+    await expect(title).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    await expect(chart).toHaveAttribute("aria-busy", "true");
+    await expect(chart.locator(".corr-label-main")).toHaveCount(0);
+    await expect(page.locator(".situation-kpis")).toHaveAttribute("aria-hidden", "true");
+    const initial = await top();
+    totals.resolve();
+    await expect(chart.locator(".corr-label-main")).toHaveCount(2);
+    expect(await top()).toBeCloseTo(initial, 0);
+    signals.resolve();
+    await expect(chart).toHaveAttribute("aria-busy", "false");
+    await expect(chart.locator(".corr-label-main")).toHaveCount(4);
+    await expect(page.locator(".situation-kpis")).toContainText("0.3%");
+    expect(await top()).toBeCloseTo(initial, 0);
+  } finally {
+    signals.resolve();
+    totals.resolve();
+  }
+});
+
+test("the floating readout aligns both sample clocks and follows the exact activity bar on a busy time axis", async ({
+  page,
+}) => {
+  const archive = await projectedArchive(page, { incidentIndex: () => ({ incidents: [] }) });
+  const day = { ...bounds, from: at(600 - 86_400) };
+  await captureActivity(page);
   await archive.open("timeline", day);
   const strip = page.locator(".corr-strip");
   const bar = strip.locator(".corr-sessions [data-sample-ratio]");

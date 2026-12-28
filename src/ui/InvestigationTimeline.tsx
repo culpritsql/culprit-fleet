@@ -37,7 +37,7 @@ export function InvestigationTimeline({ scope, range, reads }: TimelineProps) {
       {publications.status === "error" && (
         <StateMessage error={publications.message} retry={publications.retry} />
       )}
-      {detail.status === "loading" &&
+      {detail.status === "loading" && !reads.pendingTimeline &&
         (index ? (
           <small className="timeline-comparison-note" role="status">
             {w.timelineTitle} · {w.loading}
@@ -45,7 +45,7 @@ export function InvestigationTimeline({ scope, range, reads }: TimelineProps) {
         ) : (
           <StateMessage view="timeline" />
         ))}
-      <MissionTimeline {...timeline} />
+      <MissionTimeline {...timeline} pending={reads.pendingTimeline} />
       {advisors && (advisors.changes_incomplete || !advisors.changes_compared) && (
         <small className="timeline-comparison-note">
           {advisors.changes_incomplete ? w.advisorSomeChanges : w.advisorNoComparison}

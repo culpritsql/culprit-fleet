@@ -151,6 +151,38 @@
   gap: 12px;
 }
 
+.corr-placeholder > * {
+  background: var(--muted);
+  border-radius: 6px;
+}
+.corr-placeholder > span {
+  width: 75%;
+  max-width: 100px;
+  height: 12px;
+}
+.corr-placeholder-footer {
+  border-top: 1px solid var(--line);
+  padding: 10px 18px;
+}
+.corr-placeholder-footer::before {
+  content: "";
+  display: block;
+  width: min(45%, 340px);
+  height: 15px;
+  background: var(--muted);
+  border-radius: 5px;
+}
+
+@media (max-width: 760px) {
+  .corr-placeholder > span {
+    margin-block: 2.5px;
+  }
+  .corr-placeholder-footer::before {
+    height: 57px;
+    width: 100%;
+  }
+}
+
 .corr-strip .corr-track {
   background: color-mix(in srgb, var(--bg) 42%, var(--panel));
 }

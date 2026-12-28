@@ -8,49 +8,20 @@ import {
   ListOrdered,
 } from "lucide-react";
 import type { IncidentIndex } from "./incidentIndex";
-import type { WarehouseWindowReport } from "../../vendor/culprit/app/src/gen/WarehouseWindowReport";
+import type { ReactNode } from "react";
 import { sectionUrl, spaClick } from "./navigation";
-import { resourcePercent, resourceSamples } from "./resourceMeasurements";
 import { stamp } from "./shared";
 import { w } from "./i18n";
 import "./investigation-start.css";
 
-function LastObservation({
-  report,
-  windowReport,
-}: {
-  report: IncidentIndex;
-  windowReport: Pick<WarehouseWindowReport, "telemetry"> | null;
-}) {
-  const sample = resourceSamples(windowReport?.telemetry, report).at(-1);
-  if (!sample) return null;
-  const readings = [
-    { label: "CPU", value: sample.cpu_pct },
-    { label: w.resourceMemory, value: sample.memory_pct },
-    { label: w.fleetIO, value: sample.data_io_pct },
-    { label: w.resourceWorker, value: sample.workers_pct },
-  ].filter(({ value }) => value != null && Number.isFinite(value));
-  if (!readings.length) return null;
-  return (
-    <dl className="triage-readings">
-      {readings.map(({ label, value }) => (
-        <div key={label}>
-          <dt>{label}</dt>
-          <dd>{resourcePercent(value!)}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
 /** Empty triage describes only the incident index, never database health. */
 export function InvestigationStart({
   report,
-  windowReport,
+  readings,
   missingRevision,
 }: {
   report: IncidentIndex;
-  windowReport: Pick<WarehouseWindowReport, "telemetry"> | null;
+  readings: ReactNode;
   missingRevision: boolean;
 }) {
   const complete = !missingRevision && report.discovery_complete;
@@ -71,7 +42,7 @@ export function InvestigationStart({
           </span>
         </div>
       </div>
-      <LastObservation report={report} windowReport={windowReport} />
+      {readings}
       <div className="triage-links">
         {links.map(({ view, title, detail, icon: LinkIcon }) => (
           <a key={view} href={sectionUrl(view)} onClick={spaClick}>

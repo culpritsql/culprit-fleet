@@ -166,6 +166,8 @@
 }
 
 .situation-kpis {
+  margin: 0;
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 12px;
@@ -179,7 +181,26 @@
   flex: none;
 }
 
-.situation-kpis b {
+.situation-kpis > div {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 5px;
+}
+.situation-kpis dd {
+  margin: 0;
   color: var(--ink);
-  margin-left: 2px;
+  font-weight: 700;
+}
+.pending-reading {
+  display: inline-block;
+  vertical-align: middle;
+  width: 3.5em;
+  height: 0.8em;
+  background: var(--line);
+  border-radius: 3px;
+}
+@media (max-width: 740px) {
+  .situation-kpis > div {
+    flex-direction: column;
+  }
 }

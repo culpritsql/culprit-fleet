@@ -3,7 +3,7 @@ import type { IncidentView } from "./incidentIndex";
 import { selectedEpisodes, openBeforeWindow } from "./incidentEpisodes";
 import { incidentStatus } from "./incidentStatus";
 import { RevisionHistory } from "./RevisionHistory";
-import type { WarehouseWindowReport } from "../../vendor/culprit/app/src/gen/WarehouseWindowReport";
+import type { ReactNode } from "react";
 import { attribution } from "./caseFacts";
 import { InvestigationStart } from "./InvestigationStart";
 import { IncidentCase } from "./IncidentCase";
@@ -16,7 +16,7 @@ import type { InvestigationScope } from "./investigationReads";
 import type { ArchiveRange } from "./navigation";
 import type { DatabaseReads } from "./databaseReads";
 import { StateMessage, formatDurationMs, quantity, relativeAge, stamp } from "./shared";
-import { resourceSamples, resourcePercent } from "./resourceMeasurements";
+import { TriageReadings } from "./TriageReadings";
 import { useLocale, w } from "./i18n";
 
 type Incident = IncidentView["report"]["incidents"][number];
@@ -32,11 +32,11 @@ function observedTime(incident: Incident, reference: string) {
 function SituationBanner({
   view,
   incidents,
-  windowReport,
+  readings,
 }: {
   view: IncidentView;
   incidents: Incident[];
-  windowReport: Pick<WarehouseWindowReport, "telemetry"> | null;
+  readings: ReactNode;
 }) {
   useLocale();
   const active = incidents.filter(({entry}) => entry.lifecycle === "active");
@@ -62,7 +62,6 @@ function SituationBanner({
     active.length > 1
       ? w.activeInWindow.replace("{n}", quantity(active.length))
       : primary.entry.title;
-  const sample = resourceSamples(windowReport?.telemetry, view.report).at(-1);
   const Icon = carried || unconfirmed ? Clock3 : ongoing ? Radio : CheckCircle2;
   const tone = carried || unconfirmed ? "stale" : ongoing ? "ongoing" : "recovered";
   return (
@@ -80,25 +79,7 @@ function SituationBanner({
           </span>
         </div>
       </div>
-      {sample && (
-        <div className="situation-kpis" title={stamp(sample.at)}>
-          {sample.cpu_pct != null && (
-            <span>
-              CPU <b>{resourcePercent(sample.cpu_pct)}</b>
-            </span>
-          )}
-          {sample.memory_pct != null && (
-            <span>
-              {w.resourceMemory} <b>{resourcePercent(sample.memory_pct)}</b>
-            </span>
-          )}
-          {sample.data_io_pct != null && (
-            <span>
-              {w.fleetIO} <b>{resourcePercent(sample.data_io_pct)}</b>
-            </span>
-          )}
-        </div>
-      )}
+      {readings}
     </section>
   );
 }
@@ -117,23 +98,31 @@ export function Triage({ scope, range, reads, revisionId, knownMeta }: TriagePro
   const cases = selectedEpisodes(view?.report, revisionId);
   const selection = view?.report ?? range;
   const observed = windowReport ?? (signals && { telemetry: signals.telemetry });
+  const readings = view && (
+    <TriageReadings
+      telemetry={observed?.telemetry}
+      range={view.report}
+      pending={reads.pendingTimeline?.signals}
+      compact={cases.length > 0}
+    />
+  );
   return (
     <div className="triage-stack">
       {lookup.status === "error" && <StateMessage error={lookup.message} retry={lookup.retry} />}
       {detail.status === "error" && <StateMessage error={detail.message} retry={detail.retry} />}
-      {reads.waitingForCases && <StateMessage view="incident" />}
+      {reads.waitingForCases && <StateMessage view={reads.history ? undefined : "incident"} />}
       {view && view.report.discovery_complete && !revisionId && (
         <SituationBanner
           view={view}
           incidents={cases.map((item) => item.selected)}
-          windowReport={observed}
+          readings={readings}
         />
       )}
       {view && cases.length > 0 && <IncidentNote report={view.report} />}
       {view && cases.length === 0 && (
         <InvestigationStart
           report={view.report}
-          windowReport={observed}
+          readings={readings}
           missingRevision={Boolean(revisionId)}
         />
       )}
@@ -142,6 +131,7 @@ export function Triage({ scope, range, reads, revisionId, knownMeta }: TriagePro
         incidentReport={view?.report ?? null}
         publishedDeadlocks={signals?.deadlocks}
         totals={reads.totals}
+        pending={reads.pendingTimeline}
         advisors={advisors}
         range={range}
       />

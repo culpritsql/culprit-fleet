@@ -142,7 +142,21 @@ function CumulativeTime({
   );
 }
 
-export function MissionTimeline(props: TimelineProps) {
+// This only sizes the loading outline. Actual lanes always follow the source intervals.
+const COMPACT_PREVIEW_MS = 60 * 60_000;
+
+function PendingTrack({ size }: { size: string }) {
+  return (
+    <div className="corr-row corr-placeholder" aria-hidden="true">
+      <span />
+      <div className={size} />
+    </div>
+  );
+}
+
+type TimelineLoad = { signals: boolean; totals: boolean };
+
+export function MissionTimeline({ pending, ...props }: TimelineProps & { pending?: TimelineLoad }) {
   const { range, windowReport } = props;
   const [collapsed, setCollapsed] = useState(false);
   const bounds = useMemo(
@@ -177,7 +191,7 @@ export function MissionTimeline(props: TimelineProps) {
   const { hover, brush, reset, inspect, pinned, handlers } = useTimelineCursor(range, zoom);
   if (!Number.isFinite(span) || span <= 0) return null;
   const coverage = props.totals && <QueryStoreCoverage totals={props.totals} range={range} summarize />;
-  if (!hasData) return coverage ?? null;
+  if (!hasData && !pending) return coverage ?? null;
   const cursor = (
     <>
       {GRID.map((ratio) => (
@@ -193,13 +207,16 @@ export function MissionTimeline(props: TimelineProps) {
     </>
   );
   return (
-    <section className="panel corr-strip" aria-label={w.timelineSignals}>
+    <section className="panel corr-strip" aria-label={w.timelineSignals} aria-busy={!!pending}>
       <header className="corr-head">
         <div className="corr-title">
           <Layers size={15} />
           <strong>{w.timelineTitle}</strong>
         </div>
         <div className="corr-readout">
+          {pending && !lanes.series.length && (
+            <small className="mission-metrics" role="status">{w.loading}</small>
+          )}
           {lanes.series.length > 0 && (
             <span className="mission-metrics">
               <small>{w.activityPeak}</small>
@@ -232,6 +249,12 @@ export function MissionTimeline(props: TimelineProps) {
       </header>
       {!collapsed && (
         <div className="corr-body" {...handlers}>
+          {pending?.totals && span > COMPACT_PREVIEW_MS && (
+            <>
+              {!lanes.waits.length && <PendingTrack size="corr-track-bars" />}
+              {!lanes.execution.length && <PendingTrack size="corr-track-bars" />}
+            </>
+          )}
           <CumulativeTime
             buckets={lanes.waits}
             queryStore={lanes.queryWaits}
@@ -246,6 +269,12 @@ export function MissionTimeline(props: TimelineProps) {
             range={bounds}
             cursor={cursor}
           />
+          {pending?.signals && (
+            <>
+              <PendingTrack size="corr-track-curves" />
+              <PendingTrack size="corr-sessions" />
+            </>
+          )}
           {lanes.series.length > 0 && (
             <div className="corr-row">
               <div className="corr-label">
@@ -299,6 +328,7 @@ export function MissionTimeline(props: TimelineProps) {
           )}
         </div>
       )}
+      {!collapsed && pending?.totals && <div className="corr-placeholder-footer" aria-hidden />}
       {!collapsed && coverage}
     </section>
   );

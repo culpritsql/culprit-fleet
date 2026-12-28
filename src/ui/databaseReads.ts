@@ -7,7 +7,12 @@ import {
   tabRange,
   type InvestigationClock,
 } from "./investigationClock";
-import { useIncidentPage, useWindowPage, type useInvestigation } from "./investigationReads";
+import {
+  useIncidentPage,
+  useWindowPage,
+  type InvestigationScope,
+  type useInvestigation,
+} from "./investigationReads";
 import { verifiedPage, signalsFor } from "./publishedPages";
 
 export type SchemaView = "schema" | "answers";
@@ -72,6 +77,23 @@ function useVisibleSnapshot<T>(
   };
 }
 
+// Let incidents and findings share the first round of warehouse work. Either
+// response frees the charts to start. A slow pair cannot hold them indefinitely.
+const MAX_CHART_DEFERRAL_MS = 1_000;
+
+function useChartReader(windows: InvestigationScope["windows"], waitingForTriage: boolean) {
+  const [expired, setExpired] = useState<typeof windows>();
+  useEffect(() => {
+    if (!waitingForTriage) {
+      setExpired(undefined);
+      return;
+    }
+    const timer = window.setTimeout(() => setExpired(windows), MAX_CHART_DEFERRAL_MS);
+    return () => window.clearTimeout(timer);
+  }, [windows, waitingForTriage]);
+  return waitingForTriage && expired !== windows ? undefined : windows;
+}
+
 export function useDatabaseReads(selection: Selection) {
   const { investigation, section, bounds, clock, revisionId, projected, schemaView } = selection;
   const pinned = !!revisionId;
@@ -92,13 +114,21 @@ export function useDatabaseReads(selection: Selection) {
   const range = requested ?? (anchor && !pinned ? tabRange(section, anchor, hasCases) : anchor);
 
   const purpose = detailFor(selection, exact, hasCases);
-  const detail = useWindowPage(purpose ? windows : undefined, range, purpose ?? section);
   const needPublications = section === "incident" || (section === "timeline" && projected);
   const publications = useWindowPage(needPublications ? windows : undefined, range, "answers");
+  const waitingForTriage =
+    projected &&
+    section === "incident" &&
+    exact &&
+    !pinned &&
+    lookup.status === "loading" &&
+    publications.status === "loading";
+  const charts = useChartReader(windows, waitingForTriage);
+  const detail = useWindowPage(purpose ? charts : undefined, range, purpose ?? section);
   const needsGauges = projected && section === "resources";
   const gauges = useWindowPage(needsGauges ? windows : undefined, range, "operations");
   const needsTotals = projected && (overview || section === "resources") && purpose !== "verified";
-  const history = useWindowPage(needsTotals ? windows : undefined, range, "query-totals");
+  const history = useWindowPage(needsTotals ? charts : undefined, range, "query-totals");
   const totals = history.status === "ready" && "published_view" in history.value &&
     history.value.published_view === "query-totals" ? history.value.data : null;
   const page = detail.status === "ready" ? detail.value : null;
@@ -129,6 +159,9 @@ export function useDatabaseReads(selection: Selection) {
     signals,
     totals,
     history: needsTotals ? history : null,
+    pendingTimeline: needsTotals && (detail.status === "loading" || history.status === "loading")
+      ? { signals: detail.status === "loading", totals: history.status === "loading" }
+      : undefined,
     gauges: needsGauges ? gauges : null,
     publications,
     lookup,

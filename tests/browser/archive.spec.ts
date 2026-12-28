@@ -68,6 +68,28 @@ async function signIn(page: Page, role: string) {
   await page.getByRole("button", { name: role, exact: true }).click();
 }
 
+test("Fleet serves deep links without treating missing assets or API paths as pages", async ({
+  request,
+}) => {
+  const index = await (await request.get("/")).text();
+  for (const path of [
+    "/regions",
+    "/regions/",
+    "/archives/West%20Europe",
+    "/archives/Alpha/investigate/incident?last=6h",
+  ]) {
+    const response = await request.get(path);
+    expect(response.status(), path).toBe(200);
+    expect(response.headers()["content-type"]).toContain("text/html");
+    expect(await response.text()).toBe(index);
+  }
+  for (const path of ["/assets/absent.js", "/api/absent"]) {
+    const response = await request.get(path);
+    expect(response.status(), path).toBe(404);
+    expect(await response.text()).not.toBe(index);
+  }
+});
+
 test("investigator follows an archive deep link through SSO and inspects original coverage", async ({
   page,
 }) => {

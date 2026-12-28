@@ -37,6 +37,15 @@ async fn private_response(req: axum::extract::Request, next: Next) -> Response {
     res
 }
 
+fn browser_routes() -> Router {
+    let index = ServeFile::new("dist/index.html");
+    Router::new()
+        .route_service("/regions", index.clone())
+        .route_service("/regions/", index.clone())
+        .route_service("/archives/{*path}", index)
+        .fallback_service(ServeDir::new("dist"))
+}
+
 async fn shutdown() {
     #[cfg(unix)]
     {
@@ -86,9 +95,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .merge(api)
         .layer(middleware::from_fn(private_response))
         .route("/healthz", get(|| async { "ok" }))
-        .fallback_service(
-            ServeDir::new("dist").not_found_service(ServeFile::new("dist/index.html")),
-        );
+        .merge(browser_routes());
     #[cfg(feature = "local-azure-cli")]
     let routes = routes.layer(middleware::from_fn_with_state(
         local_origin,
