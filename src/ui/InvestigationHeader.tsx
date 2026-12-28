@@ -1,12 +1,19 @@
 import { useLayoutEffect, useRef } from "react";
 import { AlertTriangle, ArrowUpRight, FolderGit2, RefreshCw } from "lucide-react";
 import type { DatabaseContext } from "./databaseDirectory";
-import type { WarehouseIncidentView } from "../../vendor/culprit/app/src/gen/WarehouseIncidentView";
+import type { IncidentView } from "./incidentIndex";
+import { incidentEpisodes } from "./incidentEpisodes";
 import type { WarehouseConnectionRef } from "./api";
 import type { InvestigationClock } from "./investigationClock";
 import { RangeSelection } from "./ArchiveRange";
 import { EngineBadge } from "./EngineBadge";
-import { investigationUrl, sectionUrl, spaClick, type ArchiveRange, type Section } from "./navigation";
+import {
+  investigationUrl,
+  sectionUrl,
+  spaClick,
+  type ArchiveRange,
+  type Section,
+} from "./navigation";
 import { quantity, stamp } from "./shared";
 import { useLocale, w } from "./i18n";
 
@@ -17,7 +24,7 @@ interface HeaderProps {
   section: Section;
   range?: ArchiveRange;
   clock: InvestigationClock;
-  view: WarehouseIncidentView | null;
+  view: IncidentView | null;
   knownMeta?: DatabaseContext | null;
 }
 
@@ -32,9 +39,9 @@ function tabLabels(): Record<Section, string> {
 }
 
 function InvestigationTabs({ section, view }: Pick<HeaderProps, "section" | "view">) {
-  const incidents = view?.report.incidents ?? [];
-  const incidentCount = incidents.length;
-  const hasActiveIncident = incidents.some((item) => item.entry.lifecycle === "active");
+  const episodes = incidentEpisodes(view?.report);
+  const incidentCount = episodes.length;
+  const hasActiveIncident = episodes.some(({ head }) => head.entry.lifecycle === "active");
   const locale = useLocale();
   const tabsRef = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -95,7 +102,8 @@ export function InvestigationHeader({
   const poolSiblings = knownMeta?.poolSiblings ?? [];
   const noisySibling = poolSiblings.find(
     (s) =>
-      s.freshness !== "stale" && (s.activeIncidents > 0 || (s.cpuPct ?? 0) >= HIGH_NEIGHBOR_CPU_PERCENT),
+      s.freshness !== "stale" &&
+      (s.activeIncidents > 0 || (s.cpuPct ?? 0) >= HIGH_NEIGHBOR_CPU_PERCENT),
   );
 
   return (

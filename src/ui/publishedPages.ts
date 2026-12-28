@@ -82,7 +82,10 @@ export type Catalog = Pick<WindowSchemaCatalog, "observed_at" | "columns" | "mis
 };
 export type CatalogPage = { schema: Catalog; limitations: string[] };
 
-export type PublishedChange = Pick<ChangeEvent<unknown>, "id" | "kind" | "at" | "source" | "minor"> &
+export type PublishedChange = Pick<
+  ChangeEvent<unknown>,
+  "id" | "kind" | "at" | "source" | "minor"
+> &
   Partial<Pick<ChangeEvent<unknown>, "action" | "after" | "until">> & { title: string };
 
 export type AdvisorPage = {
@@ -107,7 +110,10 @@ export type AdvisorPage = {
   changes: PublishedChange[];
 };
 
+export type ExecutionOutcome = "normal" | "failed";
+
 export type RankingSection = {
+  run_end?: ExecutionOutcome;
   source: string;
   cohort: NativeIdentity;
   population?: NativeIdentity | null;

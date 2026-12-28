@@ -1,5 +1,6 @@
 import type { WarehouseWindowReport } from "../../vendor/culprit/app/src/gen/WarehouseWindowReport";
-import type { IncidentReadReport } from "./archiveTypes";
+import type { IncidentIndex } from "./incidentIndex";
+import { incidentEpisodes } from "./incidentEpisodes";
 import { changeKey, changeTime } from "./changeTime";
 import { w } from "./i18n";
 import type { ArchiveRange } from "./navigation";
@@ -10,7 +11,7 @@ export type TimelineProps = {
   windowReport: Partial<
     Pick<WarehouseWindowReport, "workload" | "telemetry" | "incidents" | "published">
   > | null;
-  incidentReport: IncidentReadReport | null;
+  incidentReport: IncidentIndex | null;
   publishedDeadlocks?: SignalPage["deadlocks"];
   advisors?: AdvisorPage | null;
   range: ArchiveRange;
@@ -43,7 +44,10 @@ function recordedChanges({ advisors, windowReport }: TimelineProps) {
   return (
     advisors?.changes ??
     windowReport?.published?.flatMap((publication) =>
-      publication.changes.map(({ change: { change } }) => ({ ...change, title: change.title.text })),
+      publication.changes.map(({ change: { change } }) => ({
+        ...change,
+        title: change.title.text,
+      })),
     ) ??
     []
   );
@@ -60,14 +64,17 @@ export function timelineEvents(props: TimelineProps, range: Period) {
     events.set(event.id, event);
   }
   const incidents = props.incidentReport ?? props.windowReport?.incidents;
-  for (const { entry } of incidents?.incidents ?? []) {
+  for (const {
+    key,
+    head: { entry },
+  } of incidentEpisodes(incidents)) {
     const from = Date.parse(entry.first_seen_at);
     include({
       kind: "incident",
       from,
       at: from,
       until: Date.parse(entry.last_seen_at),
-      id: "incident:" + entry.revision_id,
+      id: "incident:" + key,
       revision: entry.revision_id,
       label: entry.title,
     });

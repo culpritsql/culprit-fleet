@@ -1,4 +1,5 @@
 import type { WarehouseIncidentView } from "../../vendor/culprit/app/src/gen/WarehouseIncidentView";
+import type { IncidentPage, IncidentView } from "./incidentIndex";
 import type { WarehouseFleetRowTelemetry } from "../../vendor/culprit/app/src/gen/WarehouseFleetRowTelemetry";
 import { decodeWindow, type WindowReply } from "./windowReply";
 import { createContext, useContext, useEffect, useState } from "react";
@@ -15,13 +16,21 @@ import {
   type WarehouseWindowQuery,
 } from "../../vendor/culprit/packages/culprit-archive-client/src";
 import { getLocaleSpec, w as words } from "./i18n";
-export type { Plan, PlanDiff, WarehouseConnectionRef, WarehouseFleetRequest, PublishedResourceSelector };
+export type {
+  Plan,
+  PlanDiff,
+  WarehouseConnectionRef,
+  WarehouseFleetRequest,
+  PublishedResourceSelector,
+};
 import type { Section, ArchiveRange } from "./navigation";
 
 export const DEMO_NOW_ISO = "2026-10-11T12:14:00.000Z";
 
 function browserOnly(search: string): boolean {
-  return import.meta.env.VITE_DEMO_MODE === "true" || new URLSearchParams(search).get("demo") === "1";
+  return (
+    import.meta.env.VITE_DEMO_MODE === "true" || new URLSearchParams(search).get("demo") === "1"
+  );
 }
 
 // A document owns one transport, session and set of archive readers. A URL
@@ -171,13 +180,18 @@ type VisibleResource = {
 
 export type Overview = {
   published_view: "overview";
-  data: (VisibleResource & { at: string; telemetry: WarehouseFleetRowTelemetry })[];
+  data: (VisibleResource & {
+    at?: string;
+    telemetry?: WarehouseFleetRowTelemetry;
+    episodes: { active: number; uncertain: number; complete: boolean } | null;
+  })[];
 };
 
 export const api = {
   saved: (signal: AbortSignal) => request<Bookmark[]>("/api/workspace/saved", signal),
   save: (view: SavedView) => request<void>("/api/workspace/saved", undefined, view),
-  remove: (id: number) => request<void>("/api/workspace/saved/" + id, undefined, undefined, "DELETE"),
+  remove: (id: number) =>
+    request<void>("/api/workspace/saved/" + id, undefined, undefined, "DELETE"),
   exportOriginal: (
     connection: WarehouseConnectionRef,
     query: WarehouseArtifactQuery,
@@ -223,6 +237,40 @@ export const api = {
       window: { from, until },
       as_of: recorded_before,
     }),
+  publishedIncidents: async (
+    { connection, resource }: ArchiveScope,
+    { from, until, recorded_before }: ArchiveRange,
+    signal: AbortSignal,
+    revisionId: string | null,
+  ): Promise<IncidentView> => {
+    const query: WarehouseWindowQuery = {
+      resource,
+      window: { from, until },
+      as_of: recorded_before,
+      view: "published-answers",
+      page_rows: 1,
+      after: null,
+    };
+    const page = await request<IncidentPage>("/api/archive/window", signal, {
+      connection,
+      request: query,
+      purpose: "incident-index",
+      incident_revision: revisionId ?? undefined,
+    });
+    if (
+      page.published_view !== "incidents" ||
+      page.data.database !== resource.database ||
+      page.data.from !== from ||
+      page.data.until !== until ||
+      page.data.recorded_before !== recorded_before
+    )
+      throw new Error(words.error);
+    return {
+      published_view: page.published_view,
+      database_name: page.database_name,
+      report: page.data,
+    };
+  },
   window: async (
     connection: WarehouseConnectionRef,
     query: WarehouseWindowQuery,

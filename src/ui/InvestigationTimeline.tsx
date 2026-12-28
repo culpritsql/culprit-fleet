@@ -1,6 +1,6 @@
 import { advisorsFor } from "./publishedPages";
 import { PublicationCoverage, SignalSummary, VerifiedDetails } from "./PublishedSignals";
-import { WindowNotes } from "./ReportState";
+import { IncidentNote, WindowNotes } from "./ReportState";
 import { IncidentTimeline } from "./IncidentTimeline";
 import { MissionTimeline } from "./MissionTimeline";
 import { Coverage } from "./WindowData";
@@ -19,7 +19,8 @@ interface TimelineProps {
 export function InvestigationTimeline({ scope, range, reads }: TimelineProps) {
   const { signals, view, publications, report, detail, lookup } = reads;
   const advisors = advisorsFor(publications.status === "ready" ? publications.value : null);
-  const history = view?.report;
+  const index = view?.report;
+  const history = index && "history" in index ? index : null;
   const showHistory =
     history && (!signals || history.history.entries.length > 0 || !history.discovery_complete);
   return (
@@ -29,10 +30,11 @@ export function InvestigationTimeline({ scope, range, reads }: TimelineProps) {
       {publications.status === "error" && (
         <StateMessage error={publications.message} retry={publications.retry} />
       )}
-      {detail.status === "loading" && !history && <StateMessage view="timeline" />}
+      {detail.status === "loading" && !index && <StateMessage view="timeline" />}
+      {index && !history && !index.discovery_complete && <IncidentNote report={index} />}
       <MissionTimeline
         windowReport={report ?? (signals && { telemetry: signals.telemetry })}
-        incidentReport={history ?? null}
+        incidentReport={index ?? null}
         publishedDeadlocks={signals?.deadlocks}
         advisors={advisors}
         range={range}

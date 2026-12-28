@@ -7,6 +7,7 @@ import { rangeUrl, spaClick, type ArchiveRange } from "./navigation";
 import type { Rankings, RankingSection } from "./publishedPages";
 import { EmptyResult, ReadNote } from "./ReportState";
 import { Population } from "./workload/Population";
+import { outcomeLabel } from "./workload/outcomes";
 
 export function Workload({
   workload,
@@ -53,12 +54,12 @@ export function Workload({
   ));
 }
 
-function cohortLabel({ cohort }: RankingSection) {
-  return (
+function cohortLabel({ cohort, run_end }: RankingSection) {
+  const name =
     Object.entries(cohort.qualifiers)
       .map(([key, value]) => `${key.replaceAll("_", " ")} ${value}`)
-      .join(" · ") || cohort.id
-  );
+      .join(" · ") || cohort.id;
+  return run_end ? outcomeLabel(run_end) + " · " + name : name;
 }
 
 export function RankedWorkload({

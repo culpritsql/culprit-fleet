@@ -1,5 +1,5 @@
-//! Optional, page-sized database readings. Neither missing telemetry nor a
-//! slow resource publication changes the authenticated fleet's health facts.
+//! One optional, page-sized projection for the authenticated directory.
+//! Resource samples and current episode states have independent coverage.
 #[cfg(test)]
 mod tests;
 
@@ -40,8 +40,23 @@ pub(crate) struct Target {
 pub(super) struct Reading {
     selector: PublishedResourceSelector,
     resource_id: String,
+    #[serde(flatten)]
+    measurement: Option<Measurement>,
+    episodes: Option<Episodes>,
+}
+
+#[derive(Serialize)]
+struct Measurement {
     at: UtcInstant,
     telemetry: WarehouseFleetRowTelemetry,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Episodes {
+    active: u32,
+    uncertain: u32,
+    complete: bool,
 }
 
 impl Request {
@@ -89,17 +104,23 @@ pub(super) async fn read(source: &BrowseSource, request: &Request) -> Result<Vec
     let bounds = Bounds::new(&request.as_of)?;
     let from = bounds.since.canonical();
     let query = BrowseQuery {
+        incident_revision: None,
         selector: None,
         from: &from,
         until: &request.as_of,
         as_of: &request.as_of,
-        projection: include_str!("overview.kql"),
+        projection: concat!(
+            include_str!("incidents/revisions.kql"),
+            "\n",
+            include_str!("overview.kql")
+        ),
         columns: columns(&[
             ("DatabaseSelector", "string"),
             ("ResourceId", "string"),
             ("Collected", "string"),
             ("Header", "string"),
             ("Samples", "string"),
+            ("Episodes", "string"),
         ]),
         row_limit: request.rows.len(),
         byte_limit: RESPONSE_LIMIT,
@@ -120,18 +141,22 @@ impl Target {
         let mut matching = rows.iter().filter(|row| {
             row.first().and_then(Value::as_str) == Some(self.selector.database.key())
         });
-        let [_, owner, collected, header, samples] = matching.next()?.as_slice() else {
+        let [_, owner, collected, header, samples, episodes] = matching.next()?.as_slice() else {
             return None;
         };
         if matching.next().is_some() || owner.as_str()? != self.resource_id {
             return None;
         }
-        let (at, telemetry) = measured(collected, header, samples, bounds)?;
-        Some(Reading {
+        let measurement = measured(collected, header, samples, bounds)
+            .map(|(at, telemetry)| Measurement { at, telemetry });
+        let episodes = episodes
+            .as_str()
+            .and_then(|json| serde_json::from_str(json).ok());
+        (episodes.is_some() || measurement.is_some()).then(|| Reading {
             selector: self.selector.clone(),
             resource_id: self.resource_id.clone(),
-            at,
-            telemetry,
+            measurement,
+            episodes,
         })
     }
 }

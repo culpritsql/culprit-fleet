@@ -5,7 +5,10 @@ use culprit_archive_web::EvidenceConfig;
 use culprit_auth::CredentialResolver;
 use culprit_core::evidence::NativeRange;
 use culprit_evidence::{
-    analytical::evidence::{EvidenceReadBudget, resource_namespace_id},
+    analytical::{
+        evidence::{EvidenceReadBudget, resource_namespace_id},
+        ranked_answers::OPEN_WITHOUT_NEWS_DAYS,
+    },
     delivery::{
         contract::Contract,
         object_store::{TypedRecoveryReader, transport::ObjectReadTransport},
@@ -57,6 +60,7 @@ struct Namespace {
 pub(crate) struct BrowseQuery<'a> {
     /// Only an authorized archive-wide request may omit the selector.
     pub selector: Option<&'a PublishedResourceSelector>,
+    pub incident_revision: Option<&'a str>,
     pub from: &'a str,
     pub until: &'a str,
     pub as_of: &'a str,
@@ -221,6 +225,9 @@ impl BrowseArchive {
             row_limit: query.row_limit,
             byte_limit: query.byte_limit,
         };
+        if let Some(id) = query.incident_revision {
+            request.parameters.insert("pRevision".into(), json!(id));
+        }
         if query.selector.is_some() {
             display::include(&mut request);
         }
@@ -286,7 +293,9 @@ fn membership(catalog: &SchemaCatalog) -> String {
         .map(|column| column.name.as_str())
         .collect::<Vec<_>>()
         .join(", ");
-    include_str!("membership.kql").replace("$FIELDS", &fields)
+    include_str!("membership.kql")
+        .replace("$FIELDS", &fields)
+        .replace("$OPEN_FOR", &format!("{OPEN_WITHOUT_NEWS_DAYS}d"))
 }
 
 // Bound waiting for root discovery, credentials and ADX together. The native
@@ -405,6 +414,7 @@ mod tests {
     fn browse(selector: Option<&PublishedResourceSelector>) -> BrowseQuery<'_> {
         BrowseQuery {
             selector,
+            incident_revision: None,
             from: "2026-01-01T00:00:00Z",
             until: "2026-01-01T01:00:00Z",
             as_of: "2026-01-01T02:00:00Z",
@@ -501,6 +511,35 @@ mod tests {
         assert_eq!(first.database_name(), Some("Orders"));
         assert_eq!(archive.requests.lock().unwrap().len(), 2);
         assert_eq!(archive.reads.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn an_older_revision_is_bound_only_on_the_selected_database_read() {
+        let (source, archive) = fixture();
+        let selector = PublishedResourceSelector {
+            namespace_id: source.namespace_id().await.unwrap(),
+            database: IncidentDatabaseSelector::from_key(&"a".repeat(64)).unwrap(),
+        };
+        let revision = culprit_model::plan::digest(b"earlier revision");
+        let mut query = browse(Some(&selector));
+        query.projection = crate::browse::incidents::INDEX;
+        query.incident_revision = Some(&revision);
+        source.query(query).await.unwrap();
+        source
+            .archive
+            .read()
+            .query(browse(Some(&selector)))
+            .await
+            .unwrap();
+
+        let sent = archive.requests.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].parameters["pDatabase"], selector.database.key());
+        assert_eq!(sent[0].parameters["pRevision"], revision);
+        assert!(!sent[0].text.contains(&revision));
+        assert!(!sent[0].text.contains("$FIELDS"));
+        assert!(!sent[0].text.contains("$OPEN_FOR"));
+        assert!(!sent[1].parameters.contains_key("pRevision"));
     }
 
     #[tokio::test]

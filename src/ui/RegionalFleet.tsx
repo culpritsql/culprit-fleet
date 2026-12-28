@@ -1,10 +1,10 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowRight, Database, LayoutGrid, List, RefreshCw, Search, X } from "lucide-react";
 import type { WarehouseFleetRow } from "../../vendor/culprit/app/src/gen/WarehouseFleetRow";
 import type { WarehouseFleetReport } from "../../vendor/culprit/app/src/gen/WarehouseFleetReport";
 import { archiveKey, type WarehouseConnectionRef } from "./api";
 import { EngineBadge } from "./EngineBadge";
-import { missingChecks, summaryCount, UnknownCount } from "./fleetCoverage";
+import { missingChecks, needsReview, summaryCount, UnknownCount } from "./fleetCoverage";
 import {
   incompleteDiscovery,
   latestCollection,
@@ -20,27 +20,76 @@ import "./regional.css";
 
 const TRIAGE_PAGE_SIZE = 8;
 type ScaleView = "cards" | "table";
-type Inspect = (connection: WarehouseConnectionRef, selector: WarehouseFleetRow["selector"]) => boolean;
+type Inspect = (
+  connection: WarehouseConnectionRef,
+  selector: WarehouseFleetRow["selector"],
+) => boolean;
 type Archive = { connection: WarehouseConnectionRef; region?: string };
 type LoadedArchive = Archive & { report: WarehouseFleetReport };
+type Snapshot = {
+  scope: string;
+  generation: symbol;
+  asOf: string;
+  reports: Map<string, WarehouseFleetReport>;
+};
+
+/** Cards, totals and triage share one displayed cutoff. Stream a first visit,
+ * then retain a settled page only while refreshing those exact archives. */
+function useRegionalSnapshot(pages: FleetPages, visible: WarehouseConnectionRef[]) {
+  const [last, remember] = useState<Snapshot>();
+  const release = useCallback(() => remember(undefined), []);
+  const scope = JSON.stringify([pages.language, visible.map(archiveKey)]);
+  const reports = new Map<string, WarehouseFleetReport>();
+  for (const connection of visible) {
+    const report = pages.lookup(connection);
+    if (report) reports.set(archiveKey(connection), report);
+  }
+  const complete = reports.size === visible.length;
+  const { generation, asOf } = pages;
+  useEffect(() => {
+    if (complete && (last?.generation !== generation || last.scope !== scope)) {
+      remember({ scope, generation, asOf, reports });
+    } else if (last && last.scope !== scope) {
+      release();
+    }
+  }, [complete, last, generation, scope, asOf, reports, release]);
+  const retained =
+    !complete && last?.scope === scope && last.generation !== generation ? last : null;
+  return {
+    asOf: retained?.asOf ?? asOf,
+    reports: retained?.reports ?? reports,
+    refreshing: !!retained,
+    release,
+  };
+}
 
 function ArchiveSummary({
   connection,
   region,
   pages,
   layout,
+  snapshot,
 }: Archive & {
   pages: FleetPages;
   layout: ScaleView;
+  snapshot: ReturnType<typeof useRegionalSnapshot>;
 }) {
-  const result = useFleetReport(pages, connection);
-  const report = result.status === "ready" ? result.value : null;
-  const busy = result.status === "loading" || result.refreshing;
+  const result = useFleetReport(pages, connection, "regional");
+  const { refreshing, release } = snapshot;
+  useEffect(() => {
+    if (refreshing && result.status === "error") release();
+  }, [refreshing, result.status, release]);
+  const report =
+    snapshot.reports.get(archiveKey(connection)) ??
+    (result.status === "ready" ? result.value : null);
+  const busy = refreshing || result.status === "loading" || result.refreshing;
   const latest = report && latestCollection(report);
   const observed = (
     <>
       {latest ? <time dateTime={latest}>{stamp(latest)}</time> : "—"}
-      {report && incompleteDiscovery(report) && <span className="region-gap">{w.partialArchive}</span>}
+      {report && incompleteDiscovery(report) && (
+        <span className="region-gap">{w.partialArchive}</span>
+      )}
       {busy && <span className="region-loading">{w.loading}</span>}
     </>
   );
@@ -141,7 +190,8 @@ function rowSignals(row: WarehouseFleetRow) {
   if (row.active_incidents) signals.push(w.incidents + " " + row.active_incidents);
   if (row.uncertain_incidents) signals.push(w.regionUncertain + " " + row.uncertain_incidents);
   if (row.high_findings) signals.push(w.findings + " " + row.high_findings);
-  if (row.recent_regressions) signals.push(w.regionRecentRegressions + " " + row.recent_regressions);
+  if (row.recent_regressions)
+    signals.push(w.regionRecentRegressions + " " + row.recent_regressions);
   if (missingChecks(row)) signals.push(w.analysisGaps);
   else if (row.freshness !== "observed") signals.push(w.states[row.freshness]);
   if (!signals.length) signals.push(row.needs_attention ? w.attentionOnly : w.states.observed);
@@ -159,7 +209,7 @@ function triageEntries({ connection, region, report }: LoadedArchive) {
     engine: row.engine,
     at: row.latest_collected_until,
     signals: rowSignals(row),
-    attention: row.needs_attention || row.freshness !== "observed" || missingChecks(row),
+    attention: needsReview(row),
     row,
   }));
   const targets = (report.collector_targets ?? [])
@@ -193,17 +243,33 @@ function compareEntries(a: Entry, b: Entry) {
   );
 }
 
-function TriageLink({ entry, canInspect, asOf }: { entry: Entry; canInspect: Inspect; asOf: string }) {
+function TriageLink({
+  entry,
+  canInspect,
+  asOf,
+}: {
+  entry: Entry;
+  canInspect: Inspect;
+  asOf: string;
+}) {
   const { connection, region, row, name, engine, signals, at } = entry;
   const inspect = row && canInspect(connection, row.selector);
   const href = inspect
-    ? investigationUrl(connection, row.selector, row.latest_observed_until ?? row.latest_collected_until)
+    ? investigationUrl(
+        connection,
+        row.selector,
+        row.latest_observed_until ?? row.latest_collected_until,
+      )
     : archiveUrl(connection.name);
   const meta = [region, connection.name, row?.environment].filter(Boolean).join(" · ");
   const age = relativeAge(at, asOf);
   const critical = !row || row.active_incidents > 0;
   return (
-    <a href={href} onClick={spaClick} className={critical ? "triage-row triage-critical" : "triage-row"}>
+    <a
+      href={href}
+      onClick={spaClick}
+      className={critical ? "triage-row triage-critical" : "triage-row"}
+    >
       <div className="triage-target">
         <div className="triage-target-top">
           <strong className="triage-db-name">{name}</strong>
@@ -240,13 +306,17 @@ function TriageLink({ entry, canInspect, asOf }: { entry: Entry; canInspect: Ins
 }
 
 /** Keep the scale selection when the user opens a database and comes back. */
-export function useRegionalPage(connections: WarehouseConnectionRef[], regions: Record<string, string>) {
+export function useRegionalPage(
+  connections: WarehouseConnectionRef[],
+  regions: Record<string, string>,
+) {
   const [triageQuery, setTriageQuery] = useState("");
   const [triageMode, setTriageMode] = useState<"attention" | "all">("attention");
   const [scaleView, setScaleView] = useState<ScaleView>("cards");
   const [regionFilter, setRegionFilter] = useState<string | null>(null);
   const visibleConnections = useMemo(
-    () => connections.filter((c) => regionFilter === null || (regions[c.name] || "") === regionFilter),
+    () =>
+      connections.filter((c) => regionFilter === null || (regions[c.name] || "") === regionFilter),
     [connections, regions, regionFilter],
   );
   const visiblePage = useTablePage(visibleConnections, REGION_PAGE_SIZE);
@@ -403,11 +473,19 @@ function ScaleControls({
         </div>
       )}
       <div className="switcher" role="group" aria-label={w.regionLayout}>
-        <button type="button" aria-pressed={scaleView === "cards"} onClick={() => setScaleView("cards")}>
+        <button
+          type="button"
+          aria-pressed={scaleView === "cards"}
+          onClick={() => setScaleView("cards")}
+        >
           <LayoutGrid size={13} />
           {w.cardsView}
         </button>
-        <button type="button" aria-pressed={scaleView === "table"} onClick={() => setScaleView("table")}>
+        <button
+          type="button"
+          aria-pressed={scaleView === "table"}
+          onClick={() => setScaleView("table")}
+        >
           <List size={13} />
           {w.matrixView}
         </button>
@@ -431,8 +509,9 @@ export function RegionalFleet({
 }) {
   useLocale();
   const { scaleView, visiblePage, regionFilter } = selection;
+  const snapshot = useRegionalSnapshot(pages, visiblePage.rows);
   const loaded = visiblePage.rows.flatMap((connection) => {
-    const report = pages.lookup(connection);
+    const report = snapshot.reports.get(archiveKey(connection));
     return report ? [{ connection, region: regions[connection.name], report }] : [];
   });
   const partial = loaded.some(({ report }) => incompleteDiscovery(report));
@@ -445,6 +524,7 @@ export function RegionalFleet({
       connection={connection}
       region={regions[connection.name]}
       pages={pages}
+      snapshot={snapshot}
       layout={scaleView}
     />
   ));
@@ -454,7 +534,7 @@ export function RegionalFleet({
         <div>
           <h1>{w.regionalFleet}</h1>
           <p>
-            {w.asof} <time dateTime={pages.asOf}>{stamp(pages.asOf)}</time>
+            {w.asof} <time dateTime={snapshot.asOf}>{stamp(snapshot.asOf)}</time>
             {connections.length > 0 && <> · {readCount}</>}
             {partial && <span className="region-gap">{w.regionGaps}</span>}
           </p>
@@ -512,7 +592,7 @@ export function RegionalFleet({
         archives={loaded}
         selection={selection}
         canInspect={canInspect}
-        asOf={pages.asOf}
+        asOf={snapshot.asOf}
       />
     </div>
   );

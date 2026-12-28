@@ -5,6 +5,25 @@ use super::{
     check_active, invalid,
 };
 use culprit_core::{PlanVariant, WaitStat};
+use culprit_model::{derived_diagnosis::runtime::MeasurementRules, statement_metrics::RunEnd};
+
+// Only the engine can say how a group's executions ended. An unspecified
+// outcome is common in histories that do not distinguish failed executions.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum ExecutionOutcome {
+    Normal,
+    Failed,
+}
+
+impl From<RunEnd> for ExecutionOutcome {
+    fn from(outcome: RunEnd) -> Self {
+        match outcome {
+            RunEnd::Normal => Self::Normal,
+            RunEnd::Failed => Self::Failed,
+        }
+    }
+}
 
 impl Population {
     pub(super) fn section(
@@ -39,6 +58,9 @@ impl Population {
         queries.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));
         Ok(Section {
             source: key.source,
+            run_end: MeasurementRules::of(engine.spec())
+                .run_end(&key.cohort)
+                .map(Into::into),
             cohort: key.cohort,
             population: key.identity,
             comparison,

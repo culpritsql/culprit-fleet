@@ -37,10 +37,17 @@ export function statementVerdict(status: DerivedCase["status"], item?: Participa
   let label = statementRole[kind];
   if (item) {
     const { sql, code } = statementOf(item);
-    const batch = sql.state !== "available" && code?.content.kind === "batch" && code.content.text.state === "available";
+    const batch =
+      sql.state !== "available" &&
+      code?.content.kind === "batch" &&
+      code.content.text.state === "available";
     if (batch && kind === "supported") label = "Candidate batch";
     if (batch && kind === "in-ring") label = "Batch in a wait cycle";
-    if (kind === "responsible" && item.kind === "responsible" && item.statement.proof.kind === "measured-work") {
+    if (
+      kind === "responsible" &&
+      item.kind === "responsible" &&
+      item.statement.proof.kind === "measured-work"
+    ) {
       label = "Responsible for measured work";
     }
   }
@@ -91,24 +98,39 @@ export function caseEvidence({ participants }: DerivedCase): DiagnosticEvidenceR
       links.push(...group.evidence, ...group.statements.flatMap(historyEvidence));
     }
   }
-  for (const source of [...participants.edges, ...participants.shared_waits, ...participants.parts]) {
+  for (const source of [
+    ...participants.edges,
+    ...participants.shared_waits,
+    ...participants.parts,
+  ]) {
     links.push(...source.evidence);
   }
   return [...new Map(links.map((ref) => [evidenceKey(ref), ref])).values()];
 }
 
-function sameQuery(left: NativeQueryIdentity, right: NativeQueryIdentity) {
+export function sameQualifiers(
+  left: NativeQueryIdentity["qualifiers"],
+  right: NativeQueryIdentity["qualifiers"],
+) {
   return (
-    left.query_id === right.query_id &&
-    Object.keys(left.qualifiers).length === Object.keys(right.qualifiers).length &&
-    Object.entries(left.qualifiers).every(([key, value]) => right.qualifiers[key] === value)
+    Object.keys(left).length === Object.keys(right).length &&
+    Object.entries(left).every(([key, value]) => Object.hasOwn(right, key) && right[key] === value)
   );
 }
 
-/** Once the archive checked history, its verdict supersedes the caller's original identity. */
-export function historyQueries({ history, identity }: DerivedStatement): NativeQueryIdentity[] {
-  if (history?.kind === "exact") return [history.query];
-  if (history?.kind === "recorded") return history.family.members.map((member) => member.query);
+export function sameQuery(left: NativeQueryIdentity, right: NativeQueryIdentity) {
+  return left.query_id === right.query_id && sameQualifiers(left.qualifiers, right.qualifiers);
+}
+
+/** Keep the native Top SQL action for a named query without a named plan.
+ * A failed plan lookup must never fall back to the query's default variant. */
+export function queryOnlyLinks({ history, identity }: DerivedStatement): NativeQueryIdentity[] {
+  if (history?.kind === "exact" && !history.plans.length) return [history.query];
+  if (history?.kind === "recorded" && history.family.basis === "verified-definition") {
+    return history.family.members
+      .filter((member) => !member.plans.length)
+      .map((member) => member.query);
+  }
   if (!history && (identity?.kind === "query-history" || identity?.kind === "statement-counters")) {
     return [identity.data];
   }
@@ -116,7 +138,10 @@ export function historyQueries({ history, identity }: DerivedStatement): NativeQ
 }
 
 /** Only an unambiguous archive identity can link a named history member to a workload row. */
-export function workloadIndex(target: NativeQueryIdentity, queries: QueryStat[]): number | undefined {
+export function workloadIndex(
+  target: NativeQueryIdentity,
+  queries: QueryStat[],
+): number | undefined {
   let match: number | undefined;
   for (const [index, { native_identity }] of queries.entries()) {
     if (!native_identity || !sameQuery(target, native_identity)) continue;
@@ -136,7 +161,9 @@ export function attributionSummary(answer: DerivedCase, includeSql = false): str
   ];
   for (const actor of answer.participants.entries) {
     const roles = [...new Set(actor.roles.flatMap((at) => at.roles))];
-    details.push([participantName(actor), actor.client?.application, ...roles].filter(Boolean).join(" · "));
+    details.push(
+      [participantName(actor), actor.client?.application, ...roles].filter(Boolean).join(" · "),
+    );
     if (!includeSql) continue;
     for (const item of actor.statements) {
       const { sql } = statementOf(item);

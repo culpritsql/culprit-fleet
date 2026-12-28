@@ -1,24 +1,10 @@
 import { useState, type ReactNode } from "react";
 import type { DiagnosticEvidenceRef } from "../../vendor/culprit/app/src/gen/DiagnosticEvidenceRef";
 import type { ArchiveScope, Plan } from "./api";
-import type { CollectedWindowSection } from "./archiveTypes";
-import { canRecoverMissingPlan, samePlanRecord, useArtifacts } from "./artifacts";
+import { useArtifacts } from "./artifacts";
+import { canRecoverMissingPlan, samePlanRecord } from "./planArchive";
 import { humanizeGap } from "./shared";
 import { w } from "./i18n";
-
-export type PlanArchive = {
-  scope: ArchiveScope;
-  references: CollectedWindowSection["plan_references"];
-};
-
-export function planReference(archive: PlanArchive | undefined, variant: string | null | undefined) {
-  const ref = variant ? archive?.references[variant] : undefined;
-  return ref?.stream === "plan-definitions" &&
-    ref.native_key.kind === "plan-definition" &&
-    ref.native_key.data === variant
-    ? ref
-    : undefined;
-}
 
 const complete = { kind: "complete" } as const;
 
@@ -69,7 +55,8 @@ function SelectedPlan({
   }
   const matches = result.value.records.filter((row) => samePlanRecord(row.reference, reference));
   const record = matches.length === 1 ? matches[0] : undefined;
-  const artifact = record?.artifacts.find((item) => item.kind === "plan");
+  const plans = record?.artifacts.filter((item) => item.kind === "plan");
+  const artifact = plans?.length === 1 ? plans[0] : undefined;
   if (artifact?.plan) return children(artifact.plan);
   const missingPlan = !recover && canRecoverMissingPlan(result.value, scope, reference);
   const reasons = missingPlan

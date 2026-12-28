@@ -7,7 +7,7 @@ import { EngineBadge } from "./EngineBadge";
 import { FleetControls } from "./FleetControls";
 import { FleetTable, FleetPaging } from "./FleetTable";
 import { missingChecks } from "./fleetCoverage";
-import { useFleetReport, usePageReadings, incompleteDiscovery, type FleetPages } from "./fleetPages";
+import { useFleetReport, incompleteDiscovery, type FleetPages } from "./fleetPages";
 import { fleetRequest } from "./fleetRequest";
 import {
   type FleetSelection,
@@ -26,7 +26,6 @@ export function Fleet({
   connection,
   pages,
   selection,
-  withReadings,
   onSelection,
   canInspect,
   onRowsLoaded,
@@ -34,7 +33,6 @@ export function Fleet({
   connection: WarehouseConnectionRef;
   pages: FleetPages;
   selection: FleetSelection | null;
-  withReadings: boolean;
   onSelection: (selection: FleetSelection) => void;
   canInspect: (resource: PublishedResourceSelector) => boolean;
   onRowsLoaded?: (rows: WarehouseFleetRow[]) => void;
@@ -42,7 +40,10 @@ export function Fleet({
   useLocale();
   const selected = currentSelection(selection, archiveKey(connection), pages.generation);
   const change: FleetChange = (patch) => onSelection(updateSelection(selected, patch));
-  const { attention, sort: backendSort, after } = warehouseSelection(selected);
+  const { sort: backendSort, after } = warehouseSelection(selected);
+  // A database can need attention because of an earlier open episode. ADX
+  // must return the entire cursor page before that filter is applied.
+  const attention = selected.attention && !pages.projects(connection);
   const request = useMemo(
     () =>
       fleetRequest(pages.first.as_of, pages.first.page_rows, attention, after, {
@@ -51,13 +52,7 @@ export function Fleet({
     [pages.first, attention, after, backendSort],
   );
   const data = useFleetReport(pages, connection, request);
-  const report = usePageReadings(
-    pages,
-    connection,
-    request,
-    data.status === "ready" ? data.value : null,
-    withReadings,
-  );
+  const report = data.status === "ready" ? data.value : null;
 
   useEffect(() => {
     if (report?.rows && onRowsLoaded) onRowsLoaded(report.rows);
@@ -182,14 +177,18 @@ function CollectorAlerts({ report }: { report: WarehouseFleetReport }) {
                   <EngineBadge engine={target.engine} />
                 </td>
                 <td>
-                  <span className={target.connection_outcome === "failure" ? "status danger" : "status"}>
+                  <span
+                    className={target.connection_outcome === "failure" ? "status danger" : "status"}
+                  >
                     {target.connection_outcome}
                   </span>
                 </td>
                 <td>
                   {target.original_stop ??
                     target.original_status ??
-                    (target.connection_outcome === "failure" ? w.regionTargetFailure : w.fleetUnknown)}
+                    (target.connection_outcome === "failure"
+                      ? w.regionTargetFailure
+                      : w.fleetUnknown)}
                 </td>
                 <td className="timestamp">{stamp(target.finished_at)}</td>
               </tr>

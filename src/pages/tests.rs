@@ -39,6 +39,7 @@ fn the_screen_selects_only_its_declared_view_and_stays_out_of_the_native_envelop
         ("schema", "compatible-workload"),
         ("workload", "query-history"),
         ("answers", "published-answers"),
+        ("incident-index", "published-answers"),
     ] {
         let mut body = window();
         body["purpose"] = json!(screen);
@@ -225,4 +226,29 @@ async fn downloads_and_oversized_lookups_always_run_their_authorized_loader() {
     body.resize(MAX_LOOKUP_BYTES + 1, b' ');
     assert_eq!(report(&reports, "window", None, &body, 1).await, 1);
     assert_eq!(report(&reports, "window", None, &body, 2).await, 2);
+}
+
+#[test]
+fn revision_selection_is_exclusive_to_the_bounded_published_incident_index() {
+    let mut body = window();
+    body["incident_revision"] = json!(digest(b"earlier"));
+    assert!(parse(&body).is_err());
+    body["request"]["view"] = json!("published-answers");
+    body["purpose"] = json!("incident-index");
+    let page = parse(&body).unwrap();
+    assert_eq!(
+        page.incident_revision.as_deref(),
+        body["incident_revision"].as_str()
+    );
+    assert!(
+        serde_json::to_value(page)
+            .unwrap()
+            .get("incident_revision")
+            .is_none()
+    );
+    body["incident_revision"] = json!("invalid");
+    assert!(parse(&body).is_err());
+    body["incident_revision"] = Value::Null;
+    body["request"]["window"]["from"] = json!("2025-12-30T12:00:00Z");
+    assert!(parse(&body).is_err());
 }

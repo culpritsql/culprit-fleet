@@ -47,7 +47,7 @@ export function Incident({
     schemaView,
     bounds,
     clock,
-    pinned: !!revisionId,
+    revisionId,
     projected,
   });
   const { scope, range, lookup, detail } = reads;

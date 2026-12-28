@@ -18,13 +18,17 @@ interface Selection {
   schemaView: SchemaView;
   clock: InvestigationClock;
   bounds: ArchiveRange | null;
-  pinned: boolean;
+  revisionId: string | null;
   projected: boolean;
 }
 
 // One request per visible panel. An explicit broad range needs the native
 // report for its incident index. A signals-only reply cannot answer that.
-function detailFor(selection: Selection, exact: boolean, hasCases: boolean): WindowPurpose | undefined {
+function detailFor(
+  selection: Selection,
+  exact: boolean,
+  hasCases: boolean,
+): WindowPurpose | undefined {
   switch (selection.section) {
     case "schema":
       return selection.schemaView;
@@ -35,7 +39,8 @@ function detailFor(selection: Selection, exact: boolean, hasCases: boolean): Win
     case "timeline":
       if (exact) return selection.projected ? "timeline" : selection.section;
       if (selection.projected) return "verified";
-      if (selection.section === "timeline" || selection.bounds || hasCases) return selection.section;
+      if (selection.section === "timeline" || selection.bounds || hasCases)
+        return selection.section;
   }
 }
 
@@ -43,7 +48,12 @@ function detailFor(selection: Selection, exact: boolean, hasCases: boolean): Win
  * snapshot, including its original range and drill-down reader. Swap it as
  * a unit so old incident markers can never acquire a new cutoff. A failed
  * refresh reveals its error and the available panels of the new read. */
-function useVisibleSnapshot<T>(owner: object, version: object, required: Load<unknown>[], current: T) {
+function useVisibleSnapshot<T>(
+  owner: object,
+  version: object,
+  required: Load<unknown>[],
+  current: T,
+) {
   const [last, remember] = useState<{ owner: object; version: object; value: T }>();
   const failed = required.some((result) => result.status === "error");
   const pending = required.some((result) => result.status === "loading" || result.refreshing);
@@ -63,7 +73,8 @@ function useVisibleSnapshot<T>(owner: object, version: object, required: Load<un
 }
 
 export function useDatabaseReads(selection: Selection) {
-  const { investigation, section, bounds, clock, pinned, projected, schemaView } = selection;
+  const { investigation, section, bounds, clock, revisionId, projected, schemaView } = selection;
+  const pinned = !!revisionId;
   const { scope } = investigation;
   const { windows } = scope;
   const requested = bounds ?? (projected ? projectedRange(section, clock, pinned) : undefined);
@@ -73,7 +84,7 @@ export function useDatabaseReads(selection: Selection) {
   const exact = Boolean(
     (projected || pinned) && overview && requested && acceptsIncidentRange(requested),
   );
-  const index = useIncidentPage(scope, exact ? requested : undefined);
+  const index = useIncidentPage(scope, exact ? requested : undefined, projected, revisionId);
   const lookup = exact ? index : investigation.anchor;
   const incident = lookup.status === "ready" ? lookup.value : null;
   const anchor = incident?.report;
@@ -98,7 +109,10 @@ export function useDatabaseReads(selection: Selection) {
   if (purpose) required.push(detail);
   if (needPublications) required.push(publications);
   const screen = section === "schema" ? schemaView : section;
-  const owner = useMemo(() => ({ investigation: windows.owner, screen }), [windows.owner, screen]);
+  const owner = useMemo(
+    () => ({ investigation: windows.owner, screen, revisionId }),
+    [windows.owner, screen, revisionId],
+  );
   return useVisibleSnapshot(owner, windows, required, {
     scope,
     range,
@@ -108,7 +122,8 @@ export function useDatabaseReads(selection: Selection) {
     publications,
     lookup,
     detail,
-    waitingForCases: !view && (needsIndex ? lookup.status === "loading" : detail.status === "loading"),
+    waitingForCases:
+      !view && (needsIndex ? lookup.status === "loading" : detail.status === "loading"),
   });
 }
 

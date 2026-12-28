@@ -3,6 +3,7 @@
 mod advisors;
 mod catalog;
 mod display;
+mod incidents;
 mod overview;
 mod projection;
 mod rows;
@@ -66,7 +67,11 @@ impl Browser {
         )
     }
 
-    pub async fn window(&self, page: &Window) -> Result<Option<HttpResponse>> {
+    pub async fn window(
+        &self,
+        page: &Window,
+        language: Option<&str>,
+    ) -> Result<Option<HttpResponse>> {
         let request = &page.request;
         let source = self.archive.read();
         let Some(purpose) = page.purpose else {
@@ -76,14 +81,16 @@ impl Browser {
             let report = advisors::read(&source, request).await?;
             return published("advisors", report, source.database_name()).map(Some);
         }
-        let Some((slot, rows)) = Inputs::fetch(&self.workers, purpose, &source, request).await?
-        else {
+        let Some((slot, rows)) = Inputs::fetch(&self.workers, purpose, &source, page).await? else {
             return Ok(None);
         };
         let roster = self.roster.clone();
         let request = request.clone();
-        slot.render(move |cancel| rows.encode(&request, &roster, source.database_name(), cancel))
-            .await
+        let language = culprit_model::i18n::LanguageContext::new(language.unwrap_or("en"));
+        slot.render(move |cancel| {
+            language.run(|| rows.encode(&request, &roster, source.database_name(), cancel))
+        })
+        .await
     }
 }
 

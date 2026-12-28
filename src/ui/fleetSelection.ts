@@ -1,6 +1,7 @@
 import type { WarehouseFleetCursor } from "../../vendor/culprit/app/src/gen/WarehouseFleetCursor";
 import type { WarehouseFleetRow } from "../../vendor/culprit/app/src/gen/WarehouseFleetRow";
 import type { Engine } from "../../vendor/culprit/app/src/gen/Engine";
+import { needsReview } from "./fleetCoverage";
 
 export type SortMode = "attention" | "resource" | "utilization" | "incidents";
 
@@ -37,7 +38,9 @@ export function currentSelection(
       sort: "attention",
     };
   }
-  return previous.generation === generation ? previous : { ...previous, generation, cursors: [null] };
+  return previous.generation === generation
+    ? previous
+    : { ...previous, generation, cursors: [null] };
 }
 
 function warehouseOrder(sort: SortMode): "resource" | "attention" {
@@ -67,32 +70,41 @@ function utilization(row: WarehouseFleetRow) {
 function compareUtilization(a: WarehouseFleetRow, b: WarehouseFleetRow) {
   const left = utilization(a);
   const right = utilization(b);
-  return left !== null && right !== null ? right - left : Number(right !== null) - Number(left !== null);
+  return left !== null && right !== null
+    ? right - left
+    : Number(right !== null) - Number(left !== null);
 }
 
 function matches(row: WarehouseFleetRow, search: string) {
   return (
     !search ||
-    [row.database_name, row.connection_alias, row.environment, row.shared_group?.label, row.engine].some(
-      (field) => field?.toLowerCase().includes(search),
-    )
+    [
+      row.database_name,
+      row.connection_alias,
+      row.environment,
+      row.shared_group?.label,
+      row.engine,
+    ].some((field) => field?.toLowerCase().includes(search))
   );
 }
 
 export function selectedRows(
   rows: WarehouseFleetRow[],
-  { envFilter, engineFilter, search, sort }: FleetSelection,
+  { envFilter, engineFilter, search, sort, attention }: FleetSelection,
 ) {
   const text = search.trim().toLowerCase();
   const visible = rows.filter(
     (row) =>
+      (!attention || needsReview(row)) &&
       (!envFilter || row.environment === envFilter) &&
       (!engineFilter || row.engine === engineFilter) &&
       matches(row, text),
   );
   if (sort === "utilization") visible.sort(compareUtilization);
   if (sort === "incidents") {
-    visible.sort((a, b) => b.active_incidents - a.active_incidents || b.high_findings - a.high_findings);
+    visible.sort(
+      (a, b) => b.active_incidents - a.active_incidents || b.high_findings - a.high_findings,
+    );
   }
   return visible;
 }
@@ -113,7 +125,11 @@ export function commonEngine(rows: WarehouseFleetRow[]) {
 
 type RowGroup = { key: string; label: string | null; rows: WarehouseFleetRow[] };
 
-export function groupRows(rows: WarehouseFleetRow[], byPool: boolean, ungrouped: string): RowGroup[] {
+export function groupRows(
+  rows: WarehouseFleetRow[],
+  byPool: boolean,
+  ungrouped: string,
+): RowGroup[] {
   if (!byPool) return [{ key: "all", label: null, rows }];
   const groups = new Map<string, RowGroup>();
   const standalone: WarehouseFleetRow[] = [];
@@ -124,7 +140,11 @@ export function groupRows(rows: WarehouseFleetRow[], byPool: boolean, ungrouped:
       continue;
     }
     const key = JSON.stringify([pool.member_kind, pool.member_id]);
-    const group = groups.get(key) ?? { key, label: `${pool.label} (${pool.member_kind})`, rows: [] };
+    const group = groups.get(key) ?? {
+      key,
+      label: `${pool.label} (${pool.member_kind})`,
+      rows: [],
+    };
     group.rows.push(row);
     groups.set(key, group);
   }

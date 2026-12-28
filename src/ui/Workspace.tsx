@@ -55,7 +55,11 @@ export function Workspace({
     () => connections.filter((item) => access.archives[item.name]?.view_fleet),
     [connections, access],
   );
-  const pages = useFleetPages(fleetArchives, route.kind !== "investigate");
+  const pages = useFleetPages(
+    fleetArchives,
+    route.kind !== "investigate",
+    result.status === "ready" ? result.value.projected : undefined,
+  );
   const regionalPage = useRegionalPage(fleetArchives, regions);
   const [selection, setSelection] = useState<FleetSelection | null>(null);
   const overview = route.kind === "regions" || (route.kind === "home" && fleetArchives.length > 1);
@@ -88,7 +92,10 @@ export function Workspace({
 
   if (result.status !== "ready")
     return (
-      <StateMessage view="workspace" error={result.status === "error" ? result.message : undefined} />
+      <StateMessage
+        view="workspace"
+        error={result.status === "error" ? result.message : undefined}
+      />
     );
 
   const investigating = route.kind === "investigate";
@@ -201,7 +208,8 @@ export function Workspace({
             resource,
             around,
             clock.preset ?? selectedRange,
-            params.get("incident"),
+            // At a fixed cutoff only the case changes. Keep the other panels and their reads.
+            selectedRange ? null : params.get("incident"),
           ])}
           connection={connection}
           resource={resource}
@@ -216,7 +224,6 @@ export function Workspace({
         <Fleet
           key={archiveKey(connection)}
           pages={pages}
-          withReadings={projected}
           selection={selection}
           onSelection={setSelection}
           connection={connection}

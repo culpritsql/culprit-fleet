@@ -1,4 +1,5 @@
-declare query_parameters(pContract:string,pSchema:string,pRecovery:string,pDatabase:string,pFrom:datetime,pUntil:datetime,pAsOf:datetime,pVisible:string='[]');
+declare query_parameters(pContract:string,pSchema:string,pRecovery:string,pDatabase:string,pFrom:datetime,pUntil:datetime,pAsOf:datetime,pVisible:string='[]',pRevision:string='');
+let OpenHorizon=$OPEN_FOR;
 // The view selects its own native interval or catalog predecessor. Acquisition is a separate cutoff.
 let Stored = CulpritPublishedRangesV1
     | where ContractId == pContract and SchemaDigest == pSchema and RecoveryStoreId == pRecovery
@@ -29,14 +30,16 @@ let Published = union
     | where pVisible == '[]' or DatabaseSelector in (parse_json(pVisible));
 // The selector can outlive a database. Choose the latest unambiguous owner
 // at the window boundary before looking for a particular kind of capture.
-let SelectedDatabase = toscalar(Published
-    | where isnotempty(pDatabase) and CollectedUntil <= pUntil
+let CurrentOwners = Published
+    | where CollectedUntil <= pUntil
     | summarize Newest=max(CollectedUntil), Uncertain=maxif(CollectedUntil, not(OwnerTrusted)),
         AnalysisAt=maxif(CollectedUntil, HasAnalysisId),
-        HistoryAt=maxif(CollectedUntil, RangeKind == "native-interval") by ResourceId, Engine
-    | summarize Choices=count(), take_any(ResourceId, Engine, AnalysisAt, HistoryAt, Uncertain) by Newest
-    | top 1 by Newest desc
-    | where Choices == 1 and (isnull(Uncertain) or Uncertain < Newest)
+        HistoryAt=maxif(CollectedUntil, RangeKind == "native-interval") by DatabaseSelector, ResourceId, Engine
+    | summarize Choices=count(), take_any(ResourceId, Engine, AnalysisAt, HistoryAt, Uncertain) by DatabaseSelector, Newest
+    | summarize arg_max(Newest, *) by DatabaseSelector
+    | where Choices == 1 and (isnull(Uncertain) or Uncertain < Newest);
+let SelectedDatabase = toscalar(CurrentOwners
+    | where isnotempty(pDatabase) and DatabaseSelector == pDatabase
     | project pack_array(ResourceId, Engine, AnalysisAt, HistoryAt));
 let SelectedResourceId = tostring(SelectedDatabase[0]);
 let SelectedEngine = tostring(SelectedDatabase[1]);

@@ -1,6 +1,7 @@
 import type { DerivedOutputCoverageSet } from "../../vendor/culprit/app/src/gen/DerivedOutputCoverageSet";
 import type { WarehouseFleetReport } from "../../vendor/culprit/app/src/gen/WarehouseFleetReport";
 import type { WarehouseFleetRow } from "../../vendor/culprit/app/src/gen/WarehouseFleetRow";
+import type { DirectoryRow } from "./fleetOverview";
 import { incompleteDiscovery } from "./fleetPages";
 import { w } from "./i18n";
 
@@ -9,7 +10,8 @@ type Metric = keyof WarehouseFleetReport["summary"];
 
 // Partial can describe an unrelated output. A retained positive is useful even
 // when the collector could not establish the absence of other results.
-export function evaluated(row: WarehouseFleetRow, output: Output) {
+export function evaluated(row: DirectoryRow, output: Output) {
+  if (output === "incidents" && row.episodesComplete !== undefined) return row.episodesComplete;
   if (
     (row.freshness !== "observed" && row.freshness !== "partial") ||
     !row.input_read_complete ||
@@ -33,6 +35,12 @@ export function missingChecks(row: WarehouseFleetRow) {
     (row.freshness === "observed" &&
       (!evaluated(row, "incidents") || !evaluated(row, "findings") || !evaluated(row, "changes")))
   );
+}
+
+// A row can need review without a confirmed incident. The per-archive
+// filter and regional triage must agree without turning unknown into zero.
+export function needsReview(row: WarehouseFleetRow) {
+  return row.needs_attention || row.freshness !== "observed" || missingChecks(row);
 }
 
 function establishesZero(report: WarehouseFleetReport, metric: Metric) {

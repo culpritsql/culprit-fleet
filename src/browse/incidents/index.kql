@@ -1,0 +1,29 @@
+// Match the native and recorded clocks independently. Carry open episodes
+// into the current window even between two publications.
+let Selected=Latest
+    | where Matches > 0 or (StillOpen and CurrentWindow and todatetime(NativeFirstSeenAt) < pUntil)
+    | project Episode, Head=Revision, HeadId=RevisionId, HasPin=Pinned > 0, Sound=Agreed, DisputedNumbers;
+// Keep this a single pass through the bounded result. Splitting counts and
+// rows into multiple branches expands the receipt checks in every branch.
+let Page=Answers
+    | join kind=leftouter Selected on Episode
+    | extend Damaged=(not(Accepted) or Missing) and CollectedUntil >= Since
+    | where Damaged or isnotnull(Head)
+    | extend IsHead=Revision == Head, IsPinned=RevisionId == pRevision,
+        Valid=Accepted and isnotnull(Head) and coalesce(Sound,false) and not(set_has_element(DisputedNumbers,tostring(Revision)))
+    // Keep every episode's head ahead of its history. When following a
+    // permalink reserve room for that head and the exact older revision.
+    | extend Full=IsHead or IsPinned
+    | extend Priority=HasPin and Full
+    | order by Priority desc, IsHead desc, Score desc, RecordedAt desc, Episode asc, Revision desc, AnalysisId desc
+    | extend Position=row_number(), PageBytes=row_cumsum(iff(Full,string_size(Details)+string_size(SourceDescription),long(512)))
+    | extend Fits=Position <= 256 and PageBytes <= 4194304
+    | extend Overflow=row_cumsum(iff(Fits,0,1))
+    | where Overflow <= 1
+    | project Kind=case(not(Fits),"limit",not(Valid),"gap",Full,"revision","history"),
+        Data=case(not(Fits and Valid),"",
+            Full,tostring(bag_pack("head",HeadId,"engine",Engine,"marker",SourceDescription,"incident",Details,"missing",Missing)),
+            tostring(bag_pack("head",HeadId,"revision_id",RevisionId,"revision",tostring(Revision),
+                "previous_revision",iff(HasPreviousRevision,pack_array(tostring(PreviousRevision))[0],dynamic(null)),
+                "recorded_at",OriginalRecordedAt,"lifecycle",Lifecycle,"missing",Missing)));
+union (Owners | count | project Kind="coverage", Data=iff(Count == 1,"true","false")), Page

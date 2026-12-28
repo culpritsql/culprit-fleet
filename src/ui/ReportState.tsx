@@ -1,3 +1,4 @@
+import type { IncidentIndex } from "./incidentIndex";
 import { ChevronRight, Clock3, History, Info, type LucideIcon } from "lucide-react";
 import { w } from "./i18n";
 import { rangeUrl, spaClick, type ArchiveRange } from "./navigation";
@@ -71,7 +72,13 @@ export function ReadNote({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function ReadDetails({ reasons, partial = false }: { reasons: string[]; partial?: boolean }) {
+export function ReadDetails({
+  reasons,
+  partial = false,
+}: {
+  reasons: string[];
+  partial?: boolean;
+}) {
   const lines = [...new Set(reasons.map((item) => item.trim()).filter(Boolean))];
   if (partial) return <ReadNote>{w.incompleteRead}</ReadNote>;
   if (!lines.length) return null;
@@ -91,11 +98,12 @@ export function ReadDetails({ reasons, partial = false }: { reasons: string[]; p
   );
 }
 
-type IncidentReport = WarehouseWindowReport["incidents"];
+type IncidentReport = WarehouseWindowReport["incidents"] | IncidentIndex;
 
 export function IncidentNote({ report }: { report: IncidentReport }) {
+  const gaps = "gaps" in report ? report.gaps : [];
   if (
-    report.gaps.some(
+    gaps.some(
       ({ kind }) =>
         kind === "original-differs" || kind === "original-unavailable" || kind === "damaged-rows",
     )
@@ -103,8 +111,9 @@ export function IncidentNote({ report }: { report: IncidentReport }) {
     return <ReadNote>{w.someUnverified}</ReadNote>;
   }
   if (report.discovery_complete) return null;
-  const limited = report.gaps.some(
-    ({ kind }) => kind === "capture-limit" || kind === "candidate-limit" || kind === "episode-limit",
+  const limited = gaps.some(
+    ({ kind }) =>
+      kind === "capture-limit" || kind === "candidate-limit" || kind === "episode-limit",
   );
   return (
     <ReadNote>

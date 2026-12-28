@@ -1,5 +1,13 @@
-import { Activity, ArrowUpRight, CircleCheck, Database, History, Info, ListOrdered } from "lucide-react";
-import type { WarehouseIncidentView } from "../../vendor/culprit/app/src/gen/WarehouseIncidentView";
+import {
+  Activity,
+  ArrowUpRight,
+  CircleCheck,
+  Database,
+  History,
+  Info,
+  ListOrdered,
+} from "lucide-react";
+import type { IncidentIndex } from "./incidentIndex";
 import type { WarehouseWindowReport } from "../../vendor/culprit/app/src/gen/WarehouseWindowReport";
 import { sectionUrl, spaClick } from "./navigation";
 import { resourcePercent, resourceSamples } from "./resourceMeasurements";
@@ -7,13 +15,11 @@ import { stamp } from "./shared";
 import { w } from "./i18n";
 import "./investigation-start.css";
 
-type Report = WarehouseIncidentView["report"];
-
 function LastObservation({
   report,
   windowReport,
 }: {
-  report: Report;
+  report: IncidentIndex;
   windowReport: Pick<WarehouseWindowReport, "telemetry"> | null;
 }) {
   const sample = resourceSamples(windowReport?.telemetry, report).at(-1);
@@ -43,7 +49,7 @@ export function InvestigationStart({
   windowReport,
   missingRevision,
 }: {
-  report: Report;
+  report: IncidentIndex;
   windowReport: Pick<WarehouseWindowReport, "telemetry"> | null;
   missingRevision: boolean;
 }) {

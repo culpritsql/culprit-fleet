@@ -12,37 +12,60 @@ type InspectorProps = Omit<StatementProps, "query"> & {
   label?: string;
   queries: QueryStat[];
   selectedIndex: number;
-  onSelectIndex: (idx: number) => void;
+  onSelectIndex?: (idx: number) => void;
   onClose: () => void;
 };
 
-export function QueryInspectorDrawer({ queries, selectedIndex, ...props }: InspectorProps) {
+type Preview = { title: string; children: React.ReactNode; onClose: () => void };
+
+export function QueryInspectorDrawer(props: InspectorProps | Preview) {
+  if ("children" in props) return <InspectorDialog {...props} />;
+  const { queries, selectedIndex, onSelectIndex, onClose, ...statement } = props;
   const query = queries[selectedIndex];
   if (!query) return null;
+  // A shortened title must never replace the statement used for copying.
+  const sql = statementText(query) ? query.text : "";
+  const title =
+    statement.label ||
+    query.object_name ||
+    sql.slice(0, 200).replace(/\s+/g, " ").trim() ||
+    w.statement + " " + queryLabel(query);
+  const selectionKey = JSON.stringify([
+    statement.archive?.scope,
+    query.id,
+    query.native_identity,
+    statement.initialPlanId,
+  ]);
   return (
-    <InspectorDialog {...props} query={query} selectedIndex={selectedIndex} count={queries.length} />
+    <InspectorDialog
+      title={title}
+      selectionKey={selectionKey}
+      selectedIndex={selectedIndex}
+      count={queries.length}
+      onSelectIndex={onSelectIndex}
+      onClose={onClose}
+    >
+      <StatementDetails key={selectionKey} {...statement} query={query} sql={sql} />
+    </InspectorDialog>
   );
 }
 
 function InspectorDialog({
-  selectedIndex,
-  count,
+  title,
+  selectionKey,
+  selectedIndex = 0,
+  count = 1,
   onSelectIndex,
   onClose,
-  ...statement
-}: Omit<InspectorProps, "queries"> & { query: QueryStat; count: number }) {
-  const { query, label, archive } = statement;
+  children,
+}: Preview & {
+  selectionKey?: string;
+  selectedIndex?: number;
+  count?: number;
+  onSelectIndex?: (index: number) => void;
+}) {
   const close = useRef<HTMLButtonElement>(null);
   const dialog = useModal(close);
-
-  // The display title may be shortened. The statement fed to the copy button must remain verbatim.
-  const sql = statementText(query) ? query.text : "";
-  const title =
-    label ||
-    query.object_name ||
-    sql.slice(0, 200).replace(/\s+/g, " ").trim() ||
-    w.statement + " " + queryLabel(query);
-  const selectionKey = JSON.stringify([archive?.scope, query.id, query.native_identity]);
   useLayoutEffect(() => {
     // Stepping from a body control removes that control. Keep the next shortcut in this dialog.
     const active = document.activeElement;
@@ -67,7 +90,8 @@ function InspectorDialog({
         if (event.target === event.currentTarget) onClose();
       }}
       onKeyDown={(event) => {
-        if (!event.altKey || !["ArrowDown", "ArrowUp"].includes(event.key)) return;
+        if (!onSelectIndex || !event.altKey || !["ArrowDown", "ArrowUp"].includes(event.key))
+          return;
         event.preventDefault();
         if (event.key === "ArrowDown" && next) onSelectIndex(selectedIndex + 1);
         if (event.key === "ArrowUp" && previous) onSelectIndex(selectedIndex - 1);
@@ -79,7 +103,7 @@ function InspectorDialog({
             {title}
           </strong>
           <div className="query-drawer-actions">
-            {count > 1 && (
+            {onSelectIndex && count > 1 && (
               <div className="drawer-stepper" role="group" aria-label={w.inspectorStep}>
                 <button
                   type="button"
@@ -119,8 +143,7 @@ function InspectorDialog({
             </button>
           </div>
         </header>
-        {/* Reset variant, diff, copy feedback and scroll before rendering the next statement. */}
-        <StatementDetails key={selectionKey} {...statement} sql={sql} />
+        {children}
       </div>
     </dialog>,
     document.body,

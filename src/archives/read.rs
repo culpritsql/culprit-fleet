@@ -15,7 +15,7 @@ use culprit_archive_web::HttpResponse;
 
 enum Read<'a> {
     Overview(&'a Browser, pages::Overview),
-    Window(&'a Archive, Window),
+    Window(&'a Archive, Box<Window>),
     Native(&'a Archive, &'static str, &'a [u8]),
 }
 
@@ -30,7 +30,7 @@ impl<'a> Read<'a> {
                 archive.browser.as_ref().ok_or(INVALID)?,
                 pages::Overview::parse(body, &archive.reference)?,
             ),
-            Operation::Window => Self::Window(archive, Window::parse(body)?),
+            Operation::Window => Self::Window(archive, Box::new(Window::parse(body)?)),
             Operation::Fleet => Self::Native(archive, "/api/archive/fleet", body),
             Operation::Incident => Self::Native(archive, "/api/archive/incident", body),
             Operation::Artifacts | Operation::Export => {
@@ -60,7 +60,7 @@ impl<'a> Read<'a> {
             Self::Native(archive, path, body) => archive.post(path, language, body).await,
             Self::Window(archive, page) => {
                 if let Some(browser) = self.projection() {
-                    match browser.window(page).await {
+                    match browser.window(page, language).await {
                         Ok(Some(response)) => return response,
                         Ok(None) => (),
                         Err(_) => return pages::unavailable(),

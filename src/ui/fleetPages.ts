@@ -1,15 +1,14 @@
-import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
+import { useCallback, useMemo, useReducer, useState } from "react";
 import type { WarehouseFleetReport } from "../../vendor/culprit/packages/culprit-archive-client/src";
 import {
   api,
   archiveKey,
   fleetNowIso,
   useRead,
-  type Overview,
   type WarehouseConnectionRef,
   type WarehouseFleetRequest,
 } from "./api";
-import { sameDatabase } from "./archiveAccess";
+import { fleetOverview } from "./fleetOverview";
 import { fleetRequest } from "./fleetRequest";
 import { useLocale } from "./i18n";
 import { useLiveTick } from "./livePulse";
@@ -30,14 +29,6 @@ function key(connection: WarehouseConnectionRef, query: WarehouseFleetRequest) {
   return JSON.stringify([archiveKey(connection), query]);
 }
 
-// A single visible page owns optional measurements. Keeping the last successful
-// list separate from them avoids moving columns while ADX reads the next sample.
-type Readings = {
-  selection: string;
-  report: WarehouseFleetReport;
-  data: Overview["data"];
-};
-
 function selectionKey(
   language: string,
   connection: WarehouseConnectionRef,
@@ -47,11 +38,14 @@ function selectionKey(
 }
 
 /** Workspace owns one authenticated set of pages. A refresh also replaces its cursor namespace. */
-export function useFleetPages(connections: WarehouseConnectionRef[], active: boolean) {
+export function useFleetPages(
+  connections: WarehouseConnectionRef[],
+  active: boolean,
+  projected?: ReadonlySet<string>,
+) {
   const language = useLocale();
   const liveTick = useLiveTick();
   const [manual, refresh] = useReducer((serial: number) => serial + 1, 0);
-  const [readings, setReadings] = useState<Readings | null>(null);
   const [saved, setSaved] = useState<Reports | null>(null);
   const generation = useMemo(() => Symbol(), [connections, language, liveTick, manual]);
   // A deep link into an investigation must not start the first Fleet clock.
@@ -79,84 +73,59 @@ export function useFleetPages(connections: WarehouseConnectionRef[], active: boo
     language,
     refresh,
     remember,
-    readings,
-    setReadings,
+    projects: (connection: WarehouseConnectionRef) => !!projected?.has(archiveKey(connection)),
     first,
-    lookup: (connection: WarehouseConnectionRef, request = first) => pages.get(key(connection, request)),
+    lookup: (connection: WarehouseConnectionRef, request = first) =>
+      pages.get(key(connection, request)),
   };
 }
 
 export type FleetPages = ReturnType<typeof useFleetPages>;
 
-/** Refreshing the list and refreshing its charts have separate lifetimes.
- * Keep same-resource samples until the new selection settles. A successful
- * empty response, a failed read or a replaced resource retires old data. */
-export function usePageReadings(
-  pages: FleetPages,
-  connection: WarehouseConnectionRef,
-  request: WarehouseFleetRequest,
-  report: WarehouseFleetReport | null,
-  enabled: boolean,
-) {
-  const { readings, setReadings } = pages;
-  const selection = selectionKey(pages.language, connection, request);
-  const supported =
-    enabled && report && report.rows.length > 0 && !report.rows.some((row) => row.telemetry);
-  const current = supported && pages.lookup(connection, request) === report ? report : null;
-  const previous = readings?.selection === selection ? readings : null;
-  useEffect(() => {
-    if (!current || current === previous?.report) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    const settle = (data: Overview["data"]) => {
-      if (!signal.aborted) setReadings({ selection, report: current, data });
-    };
-    api.overview(connection, request.as_of, current.rows, signal).then(
-      ({ data }) => settle(data),
-      () => settle([]),
-    );
-    return () => controller.abort();
-  }, [current, previous, selection, connection, request.as_of, setReadings]);
-
-  return useMemo(() => {
-    if (!report || !supported || !previous?.data.length) return report;
-    const asOf = Date.parse(report.request.as_of);
-    const oldest = asOf - report.request.max_age_seconds * 1000;
-    const rows = report.rows.map((row) => {
-      const match = previous.data.find(
-        (reading) =>
-          reading.resource_id === row.resource_id &&
-          sameDatabase(reading.selector, row.selector) &&
-          Date.parse(reading.at) >= oldest &&
-          Date.parse(reading.at) <= asOf,
-      );
-      if (!match) return row;
-      return { ...row, telemetry: { ...match.telemetry, measuredAt: match.at } };
-    });
-    return { ...report, rows };
-  }, [report, supported, previous]);
-}
-
 export function useFleetReport(
   pages: FleetPages,
   connection: WarehouseConnectionRef,
-  request: WarehouseFleetRequest = pages.first,
+  selection: WarehouseFleetRequest | "regional",
 ) {
+  const request = selection === "regional" ? pages.first : selection;
   const cached = pages.lookup(connection, request);
-  const { remember, language } = pages;
+  const { remember, language, generation } = pages;
+  const projected = pages.projects(connection);
+  const attempt = useMemo(
+    () => ({ connection, request, generation, projected }),
+    [connection, request, generation, projected],
+  );
+  const [preview, show] = useState<{ attempt: typeof attempt; report: WarehouseFleetReport }>();
   const load = useCallback(
     async (signal: AbortSignal) => {
       if (cached) return cached;
-      const report = await api.fleet(connection, request, signal);
-      if (!signal.aborted) remember(key(connection, request), report);
+      let report = await api.fleet(connection, request, signal);
+      if (projected && !signal.aborted && report.rows.length) {
+        // Stream the first directory before its independent measurements.
+        show({ attempt, report: fleetOverview(report, []) });
+        const overview = await api
+          .overview(connection, request.as_of, report.rows, signal)
+          .catch(() => null);
+        report = fleetOverview(report, overview?.data ?? []);
+      }
+      if (!signal.aborted) {
+        show(undefined);
+        remember(key(connection, request), report);
+      }
       return report;
     },
-    [connection, request, remember, cached],
+    [connection, request, remember, cached, projected, attempt],
   );
-  // Keep the previous rows visible only for a refresh of the same selection.
-  const scope = selectionKey(language, connection, request);
-  const result = useRead(load, scope);
-  return cached ? { status: "ready" as const, value: cached, refreshing: false } : result;
+  // Regional refreshes retain the entire page together. An individual card
+  // must not resurrect its own prior result after that page was released.
+  const retained =
+    selection === "regional" ? undefined : selectionKey(language, connection, request);
+  const result = useRead(load, retained);
+  if (cached) return { status: "ready" as const, value: cached, refreshing: false };
+  if (result.status === "loading" && preview?.attempt === attempt) {
+    return { status: "ready" as const, value: preview.report, refreshing: true };
+  }
+  return result;
 }
 
 export function incompleteDiscovery(report: WarehouseFleetReport) {

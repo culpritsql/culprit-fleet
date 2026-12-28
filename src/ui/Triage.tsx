@@ -1,5 +1,7 @@
 import { Radio, CheckCircle2 } from "lucide-react";
-import type { WarehouseIncidentView } from "../../vendor/culprit/app/src/gen/WarehouseIncidentView";
+import type { IncidentView } from "./incidentIndex";
+import { selectedEpisodes } from "./incidentEpisodes";
+import { RevisionHistory } from "./RevisionHistory";
 import type { WarehouseWindowReport } from "../../vendor/culprit/app/src/gen/WarehouseWindowReport";
 import { attribution } from "./caseFacts";
 import { InvestigationStart } from "./InvestigationStart";
@@ -16,7 +18,7 @@ import { StateMessage, formatDurationMs, quantity, relativeAge, stamp } from "./
 import { resourceSamples, resourcePercent } from "./resourceMeasurements";
 import { useLocale, w } from "./i18n";
 
-type Incident = WarehouseIncidentView["report"]["incidents"][number];
+type Incident = IncidentView["report"]["incidents"][number];
 
 function observedTime(incident: Incident, reference: string) {
   const { entry } = incident;
@@ -33,7 +35,7 @@ function SituationBanner({
   incidents,
   windowReport,
 }: {
-  view: WarehouseIncidentView;
+  view: IncidentView;
   incidents: Incident[];
   windowReport: Pick<WarehouseWindowReport, "telemetry"> | null;
 }) {
@@ -55,7 +57,9 @@ function SituationBanner({
   const time = observedTime(primary, view.report.recorded_before);
   const status = attribution[primary.case.status];
   const title =
-    active.length > 1 ? w.activeInWindow.replace("{n}", quantity(active.length)) : primary.entry.title;
+    active.length > 1
+      ? w.activeInWindow.replace("{n}", quantity(active.length))
+      : primary.entry.title;
   const sample = resourceSamples(windowReport?.telemetry, view.report).at(-1);
   const Icon = ongoing ? Radio : CheckCircle2;
   const tone = ongoing ? "ongoing" : "recovered";
@@ -108,15 +112,22 @@ interface TriageProps {
 export function Triage({ scope, range, reads, revisionId, knownMeta }: TriageProps) {
   const { view, report: windowReport, signals, publications, lookup, detail } = reads;
   const advisors = advisorsFor(publications.status === "ready" ? publications.value : null);
-  const cases =
-    view?.report.incidents.filter((item) => !revisionId || item.entry.revision_id === revisionId) ?? [];
+  const cases = selectedEpisodes(view?.report, revisionId);
+  const selection = view?.report ?? range;
   const observed = windowReport ?? (signals && { telemetry: signals.telemetry });
   return (
     <div className="triage-stack">
       {lookup.status === "error" && <StateMessage error={lookup.message} retry={lookup.retry} />}
       {detail.status === "error" && <StateMessage error={detail.message} retry={detail.retry} />}
       {reads.waitingForCases && <StateMessage view="incident" />}
-      {view && <SituationBanner view={view} incidents={cases} windowReport={observed} />}
+      {view && view.report.discovery_complete && !revisionId && (
+        <SituationBanner
+          view={view}
+          incidents={cases.map((item) => item.selected)}
+          windowReport={observed}
+        />
+      )}
+      {view && cases.length > 0 && <IncidentNote report={view.report} />}
       {view && cases.length === 0 && (
         <InvestigationStart
           report={view.report}
@@ -131,23 +142,23 @@ export function Triage({ scope, range, reads, revisionId, knownMeta }: TriagePro
         advisors={advisors}
         range={range}
       />
-      {cases.map((item) => (
-        <IncidentCase
-          key={item.analysis_id + item.entry.revision_id}
-          incident={item}
-          windowReport={windowReport}
-          dbName={knownMeta?.name}
-          engine={knownMeta?.engine}
-          environment={knownMeta?.environment}
-          range={view?.report ?? range}
-          {...scope}
-        />
+      {cases.map(({ key, selected, revisions }) => (
+        <div className="episode-case" key={key}>
+          <RevisionHistory revisions={revisions} selected={selected.entry} range={selection} />
+          <IncidentCase
+            key={selected.analysis_id + selected.entry.revision_id}
+            incident={selected}
+            published={!!view && "published_view" in view}
+            windowReport={windowReport}
+            dbName={knownMeta?.name}
+            engine={knownMeta?.engine}
+            environment={knownMeta?.environment}
+            range={selection}
+            {...scope}
+          />
+        </div>
       ))}
-      {windowReport && view?.report.discovery_complete ? (
-        <WindowNotes data={windowReport} />
-      ) : (
-        view && cases.length > 0 && <IncidentNote report={view.report} />
-      )}
+      {windowReport && view?.report.discovery_complete && <WindowNotes data={windowReport} />}
       <PublishedWindow {...scope} report={range} firstPage={publications} />
     </div>
   );

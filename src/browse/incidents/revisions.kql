@@ -1,0 +1,100 @@
+// Beyond the warehouse's configured horizon an open episode is unknown.
+let FollowedSince=pAsOf-OpenHorizon;
+let Owners=materialize(CurrentOwners | project DatabaseSelector, ResourceId, Engine);
+let InWindow=(startClock:datetime,endClock:datetime,recorded:datetime,hasWindow:bool,startAt:datetime,endAt:datetime) {
+    (startClock < pUntil and endClock >= pFrom) or (recorded >= pFrom and recorded < pUntil)
+        or (hasWindow and startAt < pUntil and endAt >= pFrom)
+};
+// This narrow pass is only a hint. It can select more work, never prove an
+// episode. Include old publications of a recently updated episode so late
+// arrivals cannot reverse a resolution. The receipt check below sees every
+// row of each chosen delivery, including conflicting physical copies.
+let CurrentWindow=pFrom <= pAsOf and pUntil >= pAsOf;
+let Since=iff(isempty(pDatabase) or CurrentWindow,min_of(pFrom,FollowedSince),pFrom);
+let Hints=CulpritIncidentsV1
+    | where ContractId == pContract and CollectedUntil <= pAsOf
+    | where isempty(pDatabase) or DatabaseSelector == pDatabase
+    | where pVisible == '[]' or DatabaseSelector in (parse_json(pVisible))
+    | project RangeId, EpisodeId, ResourceId, DatabaseSelector, ControllerVersion, TargetId, OriginalScopeId, OriginalSource,
+        Revision, CollectedUntil, Lifecycle,
+        Matches=InWindow(OriginalObservedFrom,OriginalObservedUntil,RecordedAt,HasOriginalIntervalId,OriginalIntervalFrom,OriginalIntervalUntil);
+let CandidateEpisodes=Hints
+    | where Matches or ((isempty(pDatabase) or CurrentWindow) and CollectedUntil >= FollowedSince)
+    | distinct EpisodeId;
+let CandidateRanges=materialize(CulpritIncidentsV1
+    | where ContractId == pContract and EpisodeId in (CandidateEpisodes)
+    | distinct RangeId);
+let Deliveries=materialize(Published
+    | where RangeId in (CandidateRanges) or
+        (CollectedUntil >= Since and (isempty(pDatabase) or CurrentWindow or
+            (RecordedAt >= pFrom and RecordedAt < pUntil) or (ObservedFrom < pUntil and ObservedUntil >= pFrom)))
+    | where HasAnalysisId and (DeliveredRows > 0 or not(MarkerTrusted) or SourceDescription contains '"left_out"')
+    | join kind=leftsemi Owners on DatabaseSelector, ResourceId, Engine
+    | extend Observation=parse_json(SourceDescription).observation
+    | extend Expected=tolong(Observation.data.counts.incidents),
+        Missing=coalesce(tolong(Observation.data.left_out.incidents),long(0)) > 0
+    | where Expected > 0 or isnull(Expected) or not(MarkerTrusted) or Missing
+    | extend Valid=MarkerTrusted and ReferencesComplete and DatabaseIdentified and HasJudgedSourceId
+        and tostring(Observation.kind) == "derived-diagnosis" and isnotempty(AnalysisId)
+        and AnalysisId == tostring(Observation.data.analysis_id) and RecordedAt == todatetime(Observation.data.recorded_at)
+        and JudgedReadUntil == todatetime(Observation.data.judged_read_until)
+        and JudgedReadUntil <= RecordedAt and RecordedAt <= CollectedUntil
+        and tostring(Observation.data.output_coverage.incidents.state) == "evaluated"
+        and tostring(parse_json(OutputCoverage).incidents.state) == "evaluated"
+        and DeliveredRows == Expected + tolong(Observation.data.counts.findings) + tolong(Observation.data.counts.changes)
+    | project Kind="incident", TableName="CulpritIncidentsV1", StreamName="derived-incidents", Batches,
+        RangeId, Expected, ReferencesComplete, CollectedUntil, ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence,
+        DatabaseSelector, ResourceId, Valid=coalesce(Valid,false), Missing, SourceDescription,
+        Binding=tostring(pack_array(ResourceId,Engine,DatabaseSelector,AnalysisId,JudgedReadUntil,RecordedAt)));
+let PhysicalIncidents=materialize(CulpritIncidentsV1
+    | where ContractId == pContract and RangeId in (CandidateRanges)
+    | distinct *
+    | extend D=parse_json(Details)
+    | extend BodyMatches=HasDatabaseSelector and DetailState == "retained" and hash_sha256(Details) == DetailSha256
+        and tostring(D.engine) == Engine and tostring(D.database) == DatabaseSelector and tostring(D.analysis_id) == AnalysisId
+        and tostring(D.entry.episode_id) == EpisodeId and tolong(D.entry.controller_version) == ControllerVersion
+        and TargetId == ResourceId and TargetScope == "database" and tostring(D.entry.target_scope) == TargetScope
+        and tostring(D.entry.target_id) == TargetId and tostring(D.entry.scope_id) == OriginalScopeId
+        and tostring(D.entry.source) == OriginalSource and tostring(D.entry.revision_id) == RevisionId
+        and tostring(D.entry.revision) == tostring(Revision) and Revision > 0
+        and HasPreviousRevision == isnotnull(D.entry.previous_revision)
+        and (not(HasPreviousRevision) or tostring(D.entry.previous_revision) == tostring(PreviousRevision))
+        and todouble(D.case.impact.score) == Score
+        and Lifecycle in ("active","uncertain","resolved","no-longer-observed","not-followed","happened")
+        and tostring(D.entry.lifecycle) == Lifecycle and todatetime(D.entry.recorded_at) == OriginalRecordedAt
+        and todatetime(D.entry.first_seen_at) == todatetime(NativeFirstSeenAt)
+        and todatetime(D.entry.last_seen_at) == todatetime(NativeLastSeenAt)
+        and OriginalObservedFrom == todatetime(NativeFirstSeenAt) and OriginalObservedUntil == todatetime(NativeLastSeenAt)
+        and HasOriginalIntervalId == isnotnull(D.original_interval)
+        and (not(HasOriginalIntervalId) or (tostring(D.original_interval.native_id) == OriginalIntervalId
+            and todatetime(D.original_interval.from) == OriginalIntervalFrom and todatetime(D.original_interval.until) == OriginalIntervalUntil))
+    | project Kind="incident", RangeId, BatchId, RowOrdinal, CollectedUntil, ResourceKind, SchemaDigest,
+        ReferencesComplete, ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence, Engine, AnalysisId, RecordedAt,
+        Binding=iff(BodyMatches,tostring(pack_array(ResourceId,Engine,DatabaseSelector,AnalysisId,JudgedReadUntil,RecordedAt)),""),
+        Episode=tostring(pack_array(ResourceId,TargetId,OriginalScopeId,OriginalSource,EpisodeId,ControllerVersion)),
+        Revision, RevisionId, Lifecycle, NativeFirstSeenAt, OriginalReference, Details, Score,
+        OriginalRecordedAt, HasPreviousRevision, PreviousRevision,
+        Overlaps=InWindow(OriginalObservedFrom,OriginalObservedUntil,RecordedAt,HasOriginalIntervalId,OriginalIntervalFrom,OriginalIntervalUntil));
+// Count each delivery in full before selecting a window, revision or analysis.
+// An incomplete delivery may contain the resolution of an earlier episode.
+let Audited=materialize(Deliveries
+    | join kind=inner (CheckDeliveries(Deliveries,PhysicalIncidents)) on RangeId, Kind
+    | project RangeId, ResourceId, DatabaseSelector, CollectedUntil, SourceDescription, Missing,
+        Accepted=Valid and Complete);
+let Answers=Audited
+    // A torn delivery contributes just one gap, even if it has many copies.
+    | join kind=leftouter (PhysicalIncidents | extend Accepted=true) on RangeId, Accepted;
+// Re-analysis can change the interpretation, never the identity or lifecycle
+// of a revision. A conflict at the head must not reveal a superseded state.
+let Revisions=Answers
+    | where Accepted
+    | summarize OriginalIds=make_set(tostring(pack_array(RevisionId,Lifecycle,OriginalReference,OriginalRecordedAt,HasPreviousRevision,PreviousRevision)),2),
+        LastNewsAt=max(CollectedUntil), Relevant=countif(Overlaps), take_any(RevisionId,Lifecycle,NativeFirstSeenAt)
+        by DatabaseSelector, ResourceId, Episode, Revision
+    | extend Agreed=array_length(OriginalIds) == 1
+    | project-away OriginalIds;
+let Latest=Revisions
+    | summarize News=max(LastNewsAt), Matches=sum(Relevant), DisputedNumbers=make_set_if(tostring(Revision),not(Agreed)),
+        Pinned=countif(RevisionId == pRevision), arg_max(Revision, RevisionId, Lifecycle, Agreed, NativeFirstSeenAt, LastNewsAt)
+        by DatabaseSelector, ResourceId, Episode
+    | extend StillOpen=Lifecycle in ("active","uncertain") and News >= FollowedSince;

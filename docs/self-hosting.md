@@ -46,7 +46,7 @@ Culprit Fleet never connects to your production databases. It reads sealed diagn
 
 ### How Fleet reads the archive
 
-Keep both the warehouse and recovery store readable. For ADX, Fleet checks the recovery namespace in Blob and reuses a successful check for up to 30 seconds. Browsing uses bounded ADX queries for summaries, measurements, workload, catalog and findings. An incident, its original evidence and exports use the archive reader. ClickHouse uses the archive reader for all database pages. Rotating a recovery namespace requires updating the archive configuration and restarting Fleet.
+Keep both the warehouse and recovery store readable. For ADX, Fleet checks the recovery namespace in Blob and reuses a successful check for up to 30 seconds. Bounded ADX queries load summaries, measurements, workload, catalog, findings and published incidents. Fleet shows one case per episode and fetches older diagnoses when you select a revision. The archive reader verifies the original evidence on demand and handles full reports and exports. ClickHouse uses the archive reader for all database pages. Rotating a recovery namespace requires updating the archive configuration and restarting Fleet.
 
 The server checks archive and database grants before each report lookup. Within a process it can reuse an identical fleet or incident response for 15 seconds and a window or overview response for 60 seconds. It keeps at most 128 report entries with a combined budget of 32 MiB. Original payloads and exports bypass this cache. A failed read is distinct from an empty result. If a window reaches its limit, try a shorter period or follow the page controls.
 

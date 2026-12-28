@@ -1,7 +1,7 @@
 //! Keep warehouse I/O on the requesting task. Move validated response
 //! buffers, and only those buffers, into the bounded presentation worker.
 use super::{
-    catalog, published,
+    catalog, incidents, published,
     rows::{self, PublishedRows},
     signals,
     source::BrowseSource,
@@ -16,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 pub(super) enum Inputs {
     Schema(catalog::Snapshot),
+    Incidents(PublishedRows),
     Signals(PublishedRows),
     Workload(PublishedRows),
 }
@@ -27,9 +28,21 @@ impl Inputs {
         workers: &Workers,
         purpose: Purpose,
         source: &BrowseSource,
-        request: &WarehouseWindowQuery,
+        page: &crate::pages::Window,
     ) -> Result<Option<(PagePermit, Self)>> {
+        let request = &page.request;
         let input = match purpose {
+            Purpose::IncidentIndex => {
+                let slot = workers.reserve().await?;
+                let rows = rows::window(
+                    source,
+                    request,
+                    incidents::INDEX,
+                    page.incident_revision.as_deref(),
+                )
+                .await?;
+                Some((slot, Self::Incidents(rows)))
+            }
             Purpose::Schema => {
                 let slot = workers.reserve().await?;
                 catalog::read(source, request)
@@ -38,12 +51,13 @@ impl Inputs {
             }
             Purpose::Resources | Purpose::Timeline => {
                 let slot = workers.reserve().await?;
-                let rows = rows::window(source, request, include_str!("signals.kql")).await?;
+                let rows = rows::window(source, request, include_str!("signals.kql"), None).await?;
                 Some((slot, Self::Signals(rows)))
             }
             Purpose::Workload => {
                 let slot = workers.reserve().await?;
-                let rows = rows::window(source, request, include_str!("workload.kql")).await?;
+                let rows =
+                    rows::window(source, request, include_str!("workload.kql"), None).await?;
                 Some((slot, Self::Workload(rows)))
             }
             Purpose::Answers | Purpose::Incident | Purpose::Coverage => None,
@@ -59,6 +73,11 @@ impl Inputs {
         cancel: &CancellationToken,
     ) -> Result<Option<HttpResponse>> {
         match self {
+            Self::Incidents(rows) => {
+                let report = incidents::project(rows, request, roster, cancel)?;
+                check_active(cancel)?;
+                published("incidents", report, name).map(Some)
+            }
             Self::Schema(snapshot) => {
                 let report = snapshot.project(cancel)?;
                 check_active(cancel)?;

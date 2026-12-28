@@ -1,6 +1,9 @@
 import { evidenceKey } from "./evidenceIdentity";
 import { changeKey, changeTime, type ChangeClock } from "./changeTime";
 import type { IncidentReadReport } from "./archiveTypes";
+import { historyEpisodes } from "./incidentEpisodes";
+import { RevisionHistory, revisionLabel } from "./RevisionHistory";
+import { IncidentNote } from "./ReportState";
 import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
@@ -28,8 +31,7 @@ type UnifiedEvent =
       title: string;
       subtitle: string;
       detail: string;
-      revision?: string;
-      inspectable: boolean;
+      episode: ReturnType<typeof historyEpisodes>[number];
     }
   | {
       id: string;
@@ -61,17 +63,18 @@ export function IncidentTimeline({
   resource: PublishedResourceSelector;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = report.history.entries.find((entry) => entry.revision_id === selectedId)?.original;
+  const selected = report.history.entries.find((entry) => entry.revision_id === selectedId);
   useEffect(() => {
-    if (!selected) setSelectedId(null);
+    if (!selected?.original) setSelectedId(null);
   }, [selected]);
   const [filter, setFilter] = useState<EventFilter>("all");
 
   const items = useMemo<UnifiedEvent[]>(() => {
     const out: UnifiedEvent[] = [];
-    for (const entry of report.history.entries) {
+    for (const episode of historyEpisodes(report)) {
+      const { entry } = episode.head;
       out.push({
-        id: "rev:" + entry.revision_id,
+        id: "rev:" + episode.key,
         revisionId: entry.revision_id,
         kind: "revision",
         at: entry.recorded_at,
@@ -79,8 +82,7 @@ export function IncidentTimeline({
         title: entry.title,
         subtitle: `${w.first} ${stamp(entry.first_seen_at)} · ${w.last} ${stamp(entry.last_seen_at)}`,
         detail: entry.next_step,
-        revision: entry.revision,
-        inspectable: !!entry.original,
+        episode,
       });
     }
     const seenChanges = new Set<string>();
@@ -115,7 +117,7 @@ export function IncidentTimeline({
       }
     }
     return out.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  }, [report.history.entries, windowReport]);
+  }, [report, windowReport]);
 
   const filtered = useMemo(
     () => (filter === "all" ? items : items.filter((item) => item.kind === filter)),
@@ -140,7 +142,10 @@ export function IncidentTimeline({
             {(
               [
                 ["all", `All events (${items.length})`],
-                ["revision", `Revisions (${items.filter((x) => x.kind === "revision").length})`],
+                [
+                  "revision",
+                  `${w.episodeFilter} (${items.filter((x) => x.kind === "revision").length})`,
+                ],
                 ["change", `Changes (${items.filter((x) => x.kind === "change").length})`],
                 ["deadlock", `Deadlocks (${items.filter((x) => x.kind === "deadlock").length})`],
               ] as [EventFilter, string][]
@@ -159,6 +164,7 @@ export function IncidentTimeline({
         )}
       </header>
 
+      {items.length > 0 && <IncidentNote report={report} />}
       {!filtered.length ? (
         <div className="timeline-empty">
           {filter !== "all"
@@ -208,20 +214,31 @@ export function IncidentTimeline({
                           ? `deadlock · ${item.pattern}`
                           : item.changeKind}
                     </span>
-                    {item.kind === "revision" && item.revision !== undefined && (
-                      <span className="case-meta-pill">Revision #{item.revision}</span>
+                    {item.kind === "revision" && (
+                      <span className="case-meta-pill">
+                        {revisionLabel(item.episode.head.entry.revision)}
+                      </span>
                     )}
                   </div>
                   <h3>{item.title}</h3>
-                  {item.kind === "revision" && <small className="timeline-sub">{item.subtitle}</small>}
+                  {item.kind === "revision" && (
+                    <small className="timeline-sub">{item.subtitle}</small>
+                  )}
                   {item.detail && <p>{item.detail}</p>}
-                  {item.kind === "revision" && item.inspectable && (
+                  {item.kind === "revision" && (
+                    <RevisionHistory
+                      revisions={item.episode.revisions}
+                      range={report}
+                      onInspect={setSelectedId}
+                    />
+                  )}
+                  {item.kind === "revision" && item.episode.head.entry.original && (
                     <button
                       type="button"
                       className="button"
                       onClick={() => setSelectedId(item.revisionId)}
                     >
-                      {w.inspectRevision} {item.revision}
+                      {w.inspectRevision} {item.episode.head.entry.revision}
                       <ChevronRight size={13} />
                     </button>
                   )}
@@ -232,14 +249,18 @@ export function IncidentTimeline({
         </ol>
       )}
 
-      {selected && (
+      {selected?.original && (
         <div className="timeline-evidence-drawer">
-          <button type="button" className="button" onClick={() => setSelectedId(null)}>
-            <ChevronLeft size={13} /> Close evidence
-          </button>
+          <div className="timeline-card-badges">
+            <button type="button" className="button" onClick={() => setSelectedId(null)}>
+              <ChevronLeft size={13} /> Close evidence
+            </button>
+            <span className="case-meta-pill">{revisionLabel(selected.revision)}</span>
+            <time dateTime={selected.recorded_at}>{stamp(selected.recorded_at)}</time>
+          </div>
           <Evidence
-            key={evidenceKey(selected)}
-            reference={selected}
+            key={evidenceKey(selected.original)}
+            reference={selected.original}
             resource={resource}
             connection={connection}
           />

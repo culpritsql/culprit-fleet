@@ -55,6 +55,7 @@ pub(super) async fn read(
 ) -> Result<Option<Snapshot>> {
     request.validate()?;
     let query = BrowseQuery {
+        incident_revision: None,
         selector: Some(&request.resource),
         from: &request.window.from,
         until: &request.window.until,

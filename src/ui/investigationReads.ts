@@ -1,4 +1,4 @@
-import type { WarehouseIncidentView } from "../../vendor/culprit/app/src/gen/WarehouseIncidentView";
+import type { IncidentView } from "./incidentIndex";
 import type { InvestigationClock } from "./investigationClock";
 import type { ArchivePage } from "./publishedPages";
 import { useMemo, useReducer } from "react";
@@ -59,15 +59,33 @@ function windowReader(
     }
     return report;
   }
-  let lastIncident: { key: string; report: WarehouseIncidentView } | undefined;
-  async function incidents(range: ArchiveRange, signal: AbortSignal) {
-    const key = JSON.stringify([range.from, range.until, range.recorded_before]);
-    if (lastIncident?.key === key) return lastIncident.report;
-    const report = await api.incidentWindow(scope, range, signal);
+  let lastIncident: { key: string; requested: string | null; report: IncidentView } | undefined;
+  async function incidents(
+    range: ArchiveRange,
+    projected: boolean,
+    revisionId: string | null,
+    signal: AbortSignal,
+  ) {
+    const key = JSON.stringify([projected, range.from, range.until, range.recorded_before]);
+    if (lastIncident?.key === key) {
+      const current = lastIncident.report;
+      // A pinned read reserves space for the requested case. It can displace
+      // other heads at the page limit, so only reuse that list when complete.
+      const reusable = revisionId
+        ? current.report.incidents.some(({ entry }) => entry.revision_id === revisionId)
+        : !lastIncident.requested || current.report.discovery_complete;
+      if (!projected || reusable) return current;
+    }
+    const report = projected
+      ? await api.publishedIncidents(scope, range, signal, revisionId)
+      : await api.incidentWindow(scope, range, signal);
     if (!signal.aborted) {
-      const name = report.report.incidents[0]?.display?.database_name;
+      const name =
+        "published_view" in report
+          ? report.database_name
+          : report.report.incidents[0]?.display?.database_name;
       if (name) scope.onDatabaseName(name);
-      lastIncident = { key, report };
+      lastIncident = { key, requested: revisionId, report };
     }
     return report;
   }
@@ -111,14 +129,21 @@ export function useInvestigation(
   return { scope: { connection, resource, windows }, anchor };
 }
 
-export function useIncidentPage({ windows }: InvestigationScope, selection: ArchiveRange | undefined) {
+export function useIncidentPage(
+  { windows }: InvestigationScope,
+  selection: ArchiveRange | undefined,
+  projected: boolean,
+  revisionId: string | null,
+) {
   const [attempt, retry] = useReducer((current: number) => current + 1, 0);
   const { from, until, recorded_before } = selection ?? {};
   const load = useMemo(() => {
     if (!from || !until || !recorded_before) return null;
-    return (signal: AbortSignal) => windows.incidents({ from, until, recorded_before }, signal);
-  }, [windows, from, until, recorded_before, attempt]);
-  return { ...useRead(load, windows), retry };
+    return (signal: AbortSignal) =>
+      windows.incidents({ from, until, recorded_before }, projected, revisionId, signal);
+  }, [windows, from, until, recorded_before, projected, revisionId, attempt]);
+  // A new permalink must never render the previously selected case as its answer.
+  return { ...useRead(load), retry };
 }
 
 export function useWindowPage(

@@ -46,11 +46,39 @@ fn row(id: u32, samples: &[Value]) -> Vec<Value> {
         json!("2026-01-03T11:59:50Z"),
         json!(header.to_string()),
         json!(serde_json::to_string(samples).unwrap()),
+        Value::Null,
     ]
 }
 
-fn reading(rows: &[Vec<Value>]) -> Option<Reading> {
-    target(1).reading(rows, &Bounds::new(CUTOFF).unwrap())
+fn reading(rows: &[Vec<Value>]) -> Option<Measurement> {
+    target(1)
+        .reading(rows, &Bounds::new(CUTOFF).unwrap())?
+        .measurement
+}
+
+#[test]
+fn episode_counts_and_samples_fail_independently_for_the_same_database_only() {
+    let bounds = Bounds::new(CUTOFF).unwrap();
+    let mut episodes = row(1, &[]);
+    episodes[5] = json!(r#"{"active":1,"uncertain":2,"complete":false}"#);
+    let response = target(1).reading(&[episodes.clone()], &bounds).unwrap();
+    assert!(response.measurement.is_none());
+    let counts = response.episodes.unwrap();
+    assert_eq!(
+        (counts.active, counts.uncertain, counts.complete),
+        (1, 2, false)
+    );
+    assert!(target(2).reading(&[episodes.clone()], &bounds).is_none());
+    assert!(
+        target(1)
+            .reading(&[episodes.clone(), episodes], &bounds)
+            .is_none()
+    );
+    let mut valid = row(1, &[sample(LATEST, Some(10.0))]);
+    valid[5] = json!(r#"{"active":-1,"uncertain":0,"complete":true}"#);
+    let response = target(1).reading(&[valid], &bounds).unwrap();
+    assert!(response.episodes.is_none());
+    assert!(response.measurement.is_some());
 }
 
 #[test]

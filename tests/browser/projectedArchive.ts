@@ -1,5 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import { around, resource, view } from "../../demo/estate";
+import type { IncidentIndex } from "../../src/ui/incidentIndex";
 import type { WarehouseConnectionRef } from "../../src/ui/api";
 import type { AdvisorPage, PublishedChange } from "../../src/ui/publishedPages";
 
@@ -35,6 +36,7 @@ export async function projectedArchive(
   options: {
     changes?: PublishedChange[];
     includeIncident?: boolean;
+    incidentIndex?: (revision?: string) => Pick<IncidentIndex, "incidents" | "earlier">;
     beforeRead?: (request: Read) => Promise<void>;
   } = {},
 ) {
@@ -51,26 +53,34 @@ export async function projectedArchive(
   const reads: Read[] = [];
   await page.route("**/api/archive/{incident,window}", async (route) => {
     const body = route.request().postDataJSON();
-    const incident = route.request().url().endsWith("/incident");
+    const incident = body.purpose === "incident-index";
     const purpose = incident ? "incident" : (body.purpose ?? "verified");
-    const { window, as_of, resource: selected } = incident ? body : body.request;
+    const { window, as_of, resource: selected } = body.request;
     expect(body.connection).toEqual(reference);
     expect(selected).toEqual(resource);
     const read = { purpose, from: window.from, until: window.until, asof: as_of };
     reads.push(read);
     await beforeRead?.(read);
     if (incident) {
-      expect(body).toEqual({ connection: reference, resource, window, as_of });
-      const { report } = structuredClone(view);
-      report.from = window.from;
-      report.until = window.until;
-      report.recorded_before = as_of;
-      report.discovery_complete = true;
-      if (!options.includeIncident) {
-        report.incidents = [];
-        report.history.entries = [];
-      }
-      return route.fulfill({ json: { report, analysis_limitations: [] } });
+      expect(body.request.view).toBe("published-answers");
+      expect(body.request.after).toBeNull();
+      const index = options.incidentIndex?.(body.incident_revision) ?? {
+        incidents: options.includeIncident ? view.report.incidents : [],
+      };
+      return route.fulfill({
+        json: {
+          published_view: "incidents",
+          database_name: "Checkout",
+          data: {
+            database: resource.database,
+            from: window.from,
+            until: window.until,
+            recorded_before: as_of,
+            discovery_complete: true,
+            ...index,
+          },
+        },
+      });
     }
     if (purpose === "verified") {
       expect(body.purpose).toBeUndefined();
@@ -118,6 +128,7 @@ export async function projectedArchive(
   return {
     reference,
     reads,
-    open: (tab: string, range: Record<string, string>) => openInvestigation(page, tab, range, reference),
+    open: (tab: string, range: Record<string, string>) =>
+      openInvestigation(page, tab, range, reference),
   };
 }

@@ -39,7 +39,9 @@ export function focusedRange(around: string, cutoff: string): ArchiveRange {
 // switching between them reuses the already loaded data. Workload needs
 // enough history to include a closed Query Store interval.
 export function projectedRange(section: Section, clock: InvestigationClock, pinned: boolean) {
-  const focus = focusedRange(clock.anchor, clock.cutoff);
+  // A directory row's last sample can predate an open incident. The current
+  // index carries open episodes forward only at the actual read cutoff.
+  const focus = focusedRange(pinned ? clock.anchor : clock.cutoff, clock.cutoff);
   if (pinned) return focus;
   return section === "workload" ? defaultWorkloadRange(focus) : defaultResourceRange(focus);
 }

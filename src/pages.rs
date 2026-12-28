@@ -23,6 +23,7 @@ const INVALID: Failure = (StatusCode::BAD_REQUEST, "Invalid archive request.");
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum Purpose {
     Incident,
+    IncidentIndex,
     Timeline,
     Resources,
     Coverage,
@@ -38,19 +39,38 @@ pub(crate) struct Window {
     pub request: WarehouseWindowQuery,
     #[serde(default, skip_serializing)]
     pub purpose: Option<Purpose>,
+    #[serde(default, skip_serializing)]
+    pub incident_revision: Option<String>,
 }
 
 impl Window {
     pub fn parse(body: &[u8]) -> Result<Self, Failure> {
         let page: Self = serde_json::from_slice(body).map_err(|_| INVALID)?;
+        if let Some(id) = &page.incident_revision
+            && (page.purpose != Some(Purpose::IncidentIndex) || !culprit_model::valid_digest(id))
+        {
+            return Err(INVALID);
+        }
         if let Some(purpose) = page.purpose {
             let expected = match purpose {
                 Purpose::Workload => WarehouseWindowView::QueryHistory,
-                Purpose::Answers => WarehouseWindowView::PublishedAnswers,
+                Purpose::Answers | Purpose::IncidentIndex => WarehouseWindowView::PublishedAnswers,
                 _ => WarehouseWindowView::CompatibleWorkload,
             };
             if expected != page.request.view {
                 return Err(INVALID);
+            }
+            if purpose == Purpose::IncidentIndex {
+                let request = &page.request;
+                if request.after.is_some() {
+                    return Err(INVALID);
+                }
+                culprit_evidence::reader_contract::IncidentTime::for_window(
+                    &request.resource,
+                    &request.window,
+                    &request.as_of,
+                )
+                .map_err(|_| INVALID)?;
             }
         }
         page.request.validate().map_err(|_| INVALID)?;

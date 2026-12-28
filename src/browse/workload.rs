@@ -61,6 +61,8 @@ pub(super) struct Rankings {
 struct Section {
     source: String,
     cohort: NativeIdentity,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    run_end: Option<section::ExecutionOutcome>,
     from: UtcInstant,
     until: UtcInstant,
     queries: Vec<QueryStat>,

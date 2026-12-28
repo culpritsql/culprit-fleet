@@ -392,3 +392,29 @@ fn fractional_timestamps_are_compared_as_instants_and_keep_the_publishers_text()
     assert_eq!(query.first_seen.as_deref(), Some(whole));
     assert_eq!(query.last_seen.as_deref(), Some(fraction));
 }
+
+#[test]
+fn the_engine_decides_whether_a_measured_population_has_an_execution_outcome() {
+    use super::section::ExecutionOutcome::{Failed, Normal};
+    let range = interval(10);
+    for (code, expected) in [
+        ("0", Some(Normal)),
+        ("3", Some(Failed)),
+        ("4", Some(Failed)),
+        ("other", None),
+    ] {
+        let mut row = runtime(3, 5.);
+        row.cohort = NativeIdentity::new("query-store-execution-population")
+            .qualified("execution_type", code);
+        let report = rankings(vec![header(&range), sample(&range, &row)]).unwrap();
+        assert_eq!(report.sections[0].run_end, expected);
+        if expected.is_none() {
+            assert!(
+                serde_json::to_value(&report.sections[0])
+                    .unwrap()
+                    .get("run_end")
+                    .is_none()
+            );
+        }
+    }
+}

@@ -19,10 +19,12 @@ pub(super) async fn window(
     source: &BrowseSource,
     request: &WarehouseWindowQuery,
     projection: &'static str,
+    incident_revision: Option<&str>,
 ) -> Result<PublishedRows> {
     let table = source
         .query(BrowseQuery {
             selector: Some(&request.resource),
+            incident_revision,
             from: &request.window.from,
             until: &request.window.until,
             as_of: &request.as_of,

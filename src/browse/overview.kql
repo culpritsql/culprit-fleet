@@ -5,15 +5,9 @@ let Recent = materialize(Published
     | project DatabaseSelector, ResourceId, DatabaseIdentified, Engine, SourceId, RangeId, CollectedUntil, MarkerTrusted, OwnerTrusted,
         ObservationId, IntervalFrom, IntervalUntil, SourceDescription=iff(RangeKind == "time-window",SourceDescription,""),
         Batches, DeliveredRows, ReferencesComplete, ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence);
-let Current = Recent
-    | summarize Newest=max(CollectedUntil), Uncertain=maxif(CollectedUntil, not(OwnerTrusted)) by DatabaseSelector, ResourceId, Engine
-    | summarize Choices=count(), take_any(ResourceId, Engine, Uncertain) by DatabaseSelector, Newest
-    | summarize arg_max(Newest, *) by DatabaseSelector
-    | where Choices == 1 and (isnull(Uncertain) or Uncertain < Newest)
-    | project DatabaseSelector, ResourceId, Engine;
 let Candidates = materialize(Recent
     | where isnotempty(SourceDescription)
-    | join kind=leftsemi Current on DatabaseSelector, ResourceId, Engine
+    | join kind=leftsemi Owners on DatabaseSelector, ResourceId, Engine
     | extend Observation=parse_json(SourceDescription).observation
     | where tostring(Observation.kind) == "retained-samples"
     | extend History=Observation.data,
@@ -48,7 +42,7 @@ let Physical = materialize(CulpritResourceSamplesV2
 let Accepted = CheckDeliveries(Heads, Physical) | where Complete | project RangeId;
 // One complete native capture per route. Do not equate independent samples
 // at the same clock, or count duplicate deliveries as a trend.
-Physical
+let Readings=Physical
 | where RangeId in (Accepted)
 | summarize Copies=count(), take_any(DataIoAccounting, HasReplicaId, ReplicaId, ReplicaRole, Metrics, NativeSample) by RangeId, SampleAt
 | join kind=inner (Heads | project RangeId, DatabaseSelector, ResourceId, History, CollectedUntil) on RangeId
@@ -65,4 +59,51 @@ Physical
     Header=take_any(History)
     by DatabaseSelector, ResourceId, CollectedUntil
 | where Bad == 0 and array_length(Samples) > 0
-| project DatabaseSelector, ResourceId, Collected=tostring(CollectedUntil), Header=tostring(Header), Samples=tostring(Samples)
+| project DatabaseSelector, ResourceId, Collected=tostring(CollectedUntil), Header=tostring(Header), Samples=tostring(Samples);
+// Counts have their own clock. A quiet or unrelated diagnosis cannot
+// clear an episode. Only a higher revision can change its lifecycle.
+let Incomplete=Audited
+    | where not(Accepted) or Missing
+    | summarize LastGap=max(CollectedUntil) by DatabaseSelector, ResourceId;
+let Counts=Latest
+    | lookup kind=leftouter Incomplete on DatabaseSelector, ResourceId
+    | extend Known=Agreed and (isnull(LastGap) or LastGap < LastNewsAt)
+    | summarize Active=countif(Known and StillOpen and Lifecycle == "active"),
+        Uncertain=countif(Known and StillOpen and Lifecycle == "uncertain"),
+        Missing=countif(not(Known) or (not(StillOpen) and Lifecycle in ("active","uncertain")))
+        by DatabaseSelector, ResourceId;
+// A stale open episode is unknown. Use just the compact identity and
+// lifecycle columns for this check, without fetching historical case bodies.
+let Expired=Hints
+    | where RangeId in (Stored | project RangeId)
+    | summarize News=max(CollectedUntil), LastRevision=max(Revision),
+        OpenRevision=maxif(Revision,Lifecycle in ("active","uncertain"))
+        by DatabaseSelector, ResourceId, TargetId, OriginalScopeId, OriginalSource, EpisodeId, ControllerVersion
+    | where News < FollowedSince and LastRevision == OpenRevision
+    | summarize Stale=count() by DatabaseSelector, ResourceId;
+// Select the latest incident assessment before considering whether it
+// can prove zero. A newer incomplete read supersedes an older clean one.
+let Evaluated=Published
+    | where CollectedUntil between (pFrom .. pUntil) and HasAnalysisId
+    | where tostring(parse_json(OutputCoverage).incidents.state) == "evaluated"
+    | extend O=parse_json(SourceDescription).observation
+    | extend Valid=MarkerTrusted and ReferencesComplete and DatabaseIdentified
+        and tostring(O.kind) == "derived-diagnosis" and AnalysisId == tostring(O.data.analysis_id)
+        and tostring(O.data.output_coverage.incidents.state) == "evaluated" and tobool(O.data.input_read_complete)
+        and RecordedAt == todatetime(O.data.recorded_at) and JudgedReadUntil == todatetime(O.data.judged_read_until)
+        and JudgedReadUntil >= pFrom and JudgedReadUntil <= RecordedAt and RecordedAt <= CollectedUntil
+    | summarize Bad=countif(not(coalesce(Valid,false))) by DatabaseSelector, ResourceId, JudgedReadUntil, RecordedAt
+    | summarize arg_max(RecordedAt,Bad) by DatabaseSelector, ResourceId, JudgedReadUntil
+    | summarize arg_max(JudgedReadUntil,Bad) by DatabaseSelector, ResourceId
+    | where Bad == 0
+    | project DatabaseSelector,ResourceId,Assessed=JudgedReadUntil;
+// A reading and an episode count can each be available without the other.
+Owners
+| lookup kind=leftouter Counts on DatabaseSelector, ResourceId
+| lookup kind=leftouter Incomplete on DatabaseSelector, ResourceId
+| lookup kind=leftouter Expired on DatabaseSelector, ResourceId
+| lookup kind=leftouter Evaluated on DatabaseSelector, ResourceId
+| lookup kind=leftouter Readings on DatabaseSelector, ResourceId
+| project DatabaseSelector, ResourceId, Collected, Header, Samples,
+    Episodes=tostring(bag_pack("active",coalesce(Active,0),"uncertain",coalesce(Uncertain,0),
+        "complete",isnotnull(Assessed) and isnull(Stale) and coalesce(Missing,0) == 0 and (isnull(LastGap) or LastGap < FollowedSince)))
