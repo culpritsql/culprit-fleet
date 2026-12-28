@@ -1,19 +1,20 @@
 import type { WarehouseWindowReport } from "../../vendor/culprit/app/src/gen/WarehouseWindowReport";
 import type { IncidentIndex } from "./incidentIndex";
-import { incidentEpisodes } from "./incidentEpisodes";
+import { timelineEpisodes } from "./incidentEpisodes";
 import { changeKey, changeTime } from "./changeTime";
 import { w } from "./i18n";
-import type { ArchiveRange } from "./navigation";
-import type { AdvisorPage, PublishedChange, SignalPage } from "./publishedPages";
+import { putRange, sectionUrl, type ArchiveRange } from "./navigation";
+import type { AdvisorPage, PublishedChange, QueryTotals, SignalPage } from "./publishedPages";
 import { stamp } from "./shared";
 
 export type TimelineProps = {
   windowReport: Partial<
     Pick<WarehouseWindowReport, "workload" | "telemetry" | "incidents" | "published">
   > | null;
-  incidentReport: IncidentIndex | null;
+  incidentReport: IncidentIndex | WarehouseWindowReport["incidents"] | null;
   publishedDeadlocks?: SignalPage["deadlocks"];
   advisors?: AdvisorPage | null;
+  totals?: QueryTotals | null;
   range: ArchiveRange;
 };
 
@@ -23,8 +24,8 @@ export type TimelineEvent = Period & {
   label: string;
   at: number;
 } & (
-    | { kind: "incident"; revision: string }
-    | { kind: "deadlock" }
+    | { kind: "incident"; revision: string; episode: ReturnType<typeof timelineEpisodes>[number] }
+    | { kind: "deadlock"; pattern?: string; detail?: string }
     | { kind: "change"; change: PublishedChange }
   );
 
@@ -40,6 +41,23 @@ export function eventTime(event: TimelineEvent) {
   return stampMs(event.from) + (event.until > event.from ? " – " + stampMs(event.until) : "");
 }
 
+export function eventLink(event: TimelineEvent, selection: ArchiveRange) {
+  const link = new URL(
+    sectionUrl(event.kind === "deadlock" ? "resources" : "incident"),
+    location.href,
+  );
+  putRange(link.searchParams, selection);
+  if (event.kind === "incident") link.searchParams.set("incident", event.revision);
+  return link.pathname + link.search;
+}
+
+export function canOpenEvent(event: TimelineEvent) {
+  if (event.kind === "change") return false;
+  if (event.kind === "deadlock") return true;
+  const { head } = event.episode;
+  return !("hasCase" in head) || head.hasCase;
+}
+
 function recordedChanges({ advisors, windowReport }: TimelineProps) {
   return (
     advisors?.changes ??
@@ -47,27 +65,25 @@ function recordedChanges({ advisors, windowReport }: TimelineProps) {
       publication.changes.map(({ change: { change } }) => ({
         ...change,
         title: change.title.text,
+        detail: change.detail?.text,
       })),
     ) ??
     []
   );
 }
 
-export function timelineEvents(props: TimelineProps, range: Period) {
+export function recordedEvents(props: TimelineProps) {
   const events = new Map<string, TimelineEvent>();
   function include(event: TimelineEvent) {
-    // A scan comparison can bracket the window even when first noticed later.
-    // Last observed instants are inclusive. Episode end times are exclusive.
-    const { from, until, at } = event;
-    if (!(from <= at && at <= until && from < range.until && until >= range.from)) return;
-    if (event.kind === "change" && event.change.until && until <= range.from) return;
+    if (!(event.from <= event.at && event.at <= event.until)) return;
     events.set(event.id, event);
   }
   const incidents = props.incidentReport ?? props.windowReport?.incidents;
-  for (const {
-    key,
-    head: { entry },
-  } of incidentEpisodes(incidents)) {
+  for (const episode of timelineEpisodes(incidents)) {
+    const {
+      key,
+      head: { entry },
+    } = episode;
     const from = Date.parse(entry.first_seen_at);
     include({
       kind: "incident",
@@ -76,6 +92,7 @@ export function timelineEvents(props: TimelineProps, range: Period) {
       until: Date.parse(entry.last_seen_at),
       id: "incident:" + key,
       revision: entry.revision_id,
+      episode,
       label: entry.title,
     });
   }
@@ -91,6 +108,7 @@ export function timelineEvents(props: TimelineProps, range: Period) {
       until: at,
       label,
       id: "deadlock:" + deadlock.at + ":" + i,
+      ...("pattern" in deadlock && { pattern: deadlock.pattern, detail: deadlock.explanation }),
     });
   });
   for (const change of recordedChanges(props)) {
@@ -106,7 +124,21 @@ export function timelineEvents(props: TimelineProps, range: Period) {
       id: changeKey(change),
     });
   }
-  return [...events.values()].sort((a, b) => a.at - b.at);
+  return [...events.values()];
+}
+
+export function timelineEvents(props: TimelineProps, range: Period) {
+  // A comparison can bracket this window. Last observations are inclusive,
+  // while a recorded episode with an end time excludes that end.
+  return recordedEvents(props)
+    .filter((event) => {
+      const exclusive = event.kind === "change" && event.change.until;
+      return (
+        event.from < range.until &&
+        (exclusive ? event.until > range.from : event.until >= range.from)
+      );
+    })
+    .sort((a, b) => a.at - b.at);
 }
 
 // Preserve the actual time of each event even when its marker shares space.

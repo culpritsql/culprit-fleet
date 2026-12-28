@@ -104,13 +104,14 @@ let CheckDeliveries = (
             and Binding == ExpectedBinding and CollectedUntil == ExpectedClock and ManifestSha256 == ExpectedManifest
             and OutboxId == ExpectedOutbox and OwnerEpoch == ExpectedEpoch and CaptureSequence == ExpectedSequence
         | summarize Variants=count(), Accepted=countif(Fits) by RangeId, Kind, BatchId, RowOrdinal
-        | summarize Arrived=count(), BadRows=countif(Variants != 1 or Accepted != 1) by RangeId, Kind;
+        | summarize Arrived=count(), BadRows=countif(Variants != 1 or Accepted != 1),
+            HasCopies=countif(Variants > 1) > 0 by RangeId, Kind;
     // Unique in-bounds ordinals can only reach the announced total if every
     // declared batch is present in full. An empty evaluation needs no rows.
     Headers
     | project Kind, RangeId, Expected, HasBatches=isnotnull(array_length(parse_json(Batches)))
     | join kind=leftouter (Membership | summarize Announced=sum(BatchRows), BadBatches=countif(not(ValidBatch)) by RangeId, Kind) on RangeId, Kind
     | join kind=leftouter Arrivals on RangeId, Kind
-    | project RangeId, Kind, Complete=HasBatches and coalesce(Announced,long(0)) == Expected
+    | project RangeId, Kind, HasCopies=coalesce(HasCopies,false), Complete=HasBatches and coalesce(Announced,long(0)) == Expected
         and coalesce(Arrived,long(0)) == Expected and coalesce(BadBatches,long(0)) == 0 and coalesce(BadRows,long(0)) == 0
 };

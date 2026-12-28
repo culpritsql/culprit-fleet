@@ -75,7 +75,7 @@ export function archiveKey(connection: WarehouseConnectionRef) {
 }
 
 export type WindowPurpose =
-  Section | "answers" | "coverage" | "verified" | "verified-workload" | "verified-answers";
+  Section | "operations" | "query-totals" | "answers" | "coverage" | "verified" | "verified-workload" | "verified-answers";
 
 export type ArchiveScope = {
   connection: WarehouseConnectionRef;

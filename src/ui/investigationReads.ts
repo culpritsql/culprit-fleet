@@ -5,7 +5,7 @@ import { useMemo, useReducer } from "react";
 import type { WarehouseWindowQuery } from "../../vendor/culprit/packages/culprit-archive-client/src";
 import { api, useRead, useReadDefaults, type ArchiveScope, type WindowPurpose } from "./api";
 import { useLocale } from "./i18n";
-import type { ArchiveRange } from "./navigation";
+import { rangeKey, type ArchiveRange } from "./navigation";
 
 type Cursor = WarehouseWindowQuery["after"];
 
@@ -27,7 +27,7 @@ function windowReader(
       window: { from: range.from, until: range.until },
       as_of: range.recorded_before,
       view:
-        purpose === "workload" || purpose === "verified-workload"
+        purpose === "workload" || purpose === "verified-workload" || purpose === "query-totals"
           ? "query-history"
           : purpose === "answers" || purpose === "verified-answers"
             ? "published-answers"
@@ -35,7 +35,7 @@ function windowReader(
       page_rows: pageRows,
       after,
     };
-    const key = JSON.stringify(query);
+    const key = JSON.stringify([query.view, rangeKey(range), after]);
     const previous = firstPages.get(purpose);
     if (previous?.key === key) return previous.report;
     const summary =
@@ -66,7 +66,7 @@ function windowReader(
     revisionId: string | null,
     signal: AbortSignal,
   ) {
-    const key = JSON.stringify([projected, range.from, range.until, range.recorded_before]);
+    const key = JSON.stringify([projected, rangeKey(range)]);
     if (lastIncident?.key === key) {
       const current = lastIncident.report;
       // A pinned read reserves space for the requested case. It can displace

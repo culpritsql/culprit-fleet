@@ -1,6 +1,6 @@
 import { advisorsFor } from "./publishedPages";
 import { PublicationCoverage, SignalSummary, VerifiedDetails } from "./PublishedSignals";
-import { IncidentNote, WindowNotes } from "./ReportState";
+import { WindowNotes } from "./ReportState";
 import { IncidentTimeline } from "./IncidentTimeline";
 import { MissionTimeline } from "./MissionTimeline";
 import { Coverage } from "./WindowData";
@@ -20,9 +20,14 @@ export function InvestigationTimeline({ scope, range, reads }: TimelineProps) {
   const { signals, view, publications, report, detail, lookup } = reads;
   const advisors = advisorsFor(publications.status === "ready" ? publications.value : null);
   const index = view?.report;
-  const history = index && "history" in index ? index : null;
-  const showHistory =
-    history && (!signals || history.history.entries.length > 0 || !history.discovery_complete);
+  const timeline = {
+    windowReport: report ?? (signals && { telemetry: signals.telemetry }),
+    incidentReport: index ?? null,
+    publishedDeadlocks: signals?.deadlocks,
+    totals: reads.totals,
+    advisors,
+    range,
+  };
   return (
     <div className="timeline-coverage-stack">
       {detail.status === "error" && (
@@ -40,20 +45,13 @@ export function InvestigationTimeline({ scope, range, reads }: TimelineProps) {
         ) : (
           <StateMessage view="timeline" />
         ))}
-      {index && !history && !index.discovery_complete && <IncidentNote report={index} />}
-      <MissionTimeline
-        windowReport={report ?? (signals && { telemetry: signals.telemetry })}
-        incidentReport={index ?? null}
-        publishedDeadlocks={signals?.deadlocks}
-        advisors={advisors}
-        range={range}
-      />
+      <MissionTimeline {...timeline} />
       {advisors && (advisors.changes_incomplete || !advisors.changes_compared) && (
         <small className="timeline-comparison-note">
           {advisors.changes_incomplete ? w.advisorSomeChanges : w.advisorNoComparison}
         </small>
       )}
-      {showHistory && <IncidentTimeline {...scope} report={history} windowReport={report} />}
+      <IncidentTimeline {...scope} timeline={timeline} />
       {signals && (
         <>
           <SignalSummary signals={signals} />
@@ -61,7 +59,10 @@ export function InvestigationTimeline({ scope, range, reads }: TimelineProps) {
           <VerifiedDetails windows={scope.windows} range={range} view="timeline">
             {(verified) => (
               <>
-                <IncidentTimeline {...scope} report={verified.incidents} windowReport={verified} />
+                <IncidentTimeline
+                  {...scope}
+                  timeline={{ incidentReport: verified.incidents, windowReport: verified, range }}
+                />
                 <Coverage originals={verified.originals} range={range} />
                 <WindowNotes data={verified} />
               </>

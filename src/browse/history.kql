@@ -1,0 +1,69 @@
+// The time chart needs counters only. A missing plan or text body must not
+// erase measurements and a repeated capture must not multiply them.
+let Buckets = materialize(IntervalHeads
+    | where SelectedEngine == "mssql"
+    | extend Inside=IntervalFrom >= pFrom and IntervalUntil <= pUntil);
+let CounterStart = toscalar(Buckets | where Inside and Comparable | summarize min(CollectedUntil));
+let CounterHeaders = materialize(Buckets
+    | where Inside and Comparable
+    | mv-expand Kind=dynamic(["duration","category"]) to typeof(string)
+    | extend TableName=iff(Kind=="duration","CulpritQueryRuntimeV1","CulpritQueryWaitsV1"),
+        StreamName=iff(Kind=="duration","query-runtime","query-waits")
+    | mv-apply Batch=parse_json(Batches) on (
+        where tobool(Batch.delivery_required) and tostring(Batch.table)==TableName
+        | summarize Expected=sum(tolong(Batch.rows)))
+    | project Kind, RangeId, TableName, StreamName, Expected, Batches, ReferencesComplete, CollectedUntil, ManifestSha256,
+        OutboxId, OwnerEpoch, CaptureSequence, Binding=tostring(pack_array(Engine,SourceId,IntervalId,ObservationId)));
+let CounterIds = CounterHeaders | distinct RangeId;
+let Durations = CulpritQueryRuntimeV1
+    | where ContractId == pContract and ResourceId == SelectedResourceId and CollectedUntil between (CounterStart .. pAsOf)
+    | where RangeId in (CounterIds)
+    | distinct *
+    | mv-apply M=parse_json(Metrics) on (
+        where tostring(M.key.kind)=="duration"
+        | summarize Occurrences=count(), Average=take_any(todouble(M.average)), Unit=take_any(tostring(M.unit.kind)))
+    | extend Kind="duration", Category="", Name="", Amount=Average * todouble(Executions),
+        Valid=Occurrences == 1 and Executions > 0 and Average >= 0 and isfinite(Average);
+let Categories = CulpritQueryWaitsV1
+    | where ContractId == pContract and ResourceId == SelectedResourceId and CollectedUntil between (CounterStart .. pAsOf)
+    | where RangeId in (CounterIds)
+    | distinct *
+    | extend Native=parse_json(TotalWait)
+    | extend Kind="category", Category=WaitCategory, Name=WaitCategoryDescription, Unit=TimeUnit,
+        Amount=todouble(Native.value), Executions=decimal(0),
+        Valid=isnotempty(WaitCategory) and tostring(Native.kind) == "integer" and todecimal(Native.value) >= 0;
+let CounterFacts = materialize(union Durations, Categories
+    | extend Cohort=parse_json(NativeCohort), Dimensions=parse_json(NativeDimensions)
+    | extend Plan=tostring(Dimensions.plan_id), Outcome=tostring(Dimensions.execution_type),
+        Replica=tostring(Dimensions.replica_group_id)
+    | project Kind, RangeId, BatchId, RowOrdinal, CollectedUntil, ResourceKind, SchemaDigest, ReferencesComplete,
+        ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence,
+        Binding=tostring(pack_array(Engine,SourceId,IntervalId,ObservationId)),
+        Category, Name, Unit, Executions, Amount, Plan, Outcome, Replica,
+        Valid=coalesce(Valid and isfinite(Amount) and isnotempty(Unit) and isnotempty(Plan) and isnotempty(Outcome)
+            and tostring(Cohort.id)=="query-store-execution-population"
+            and tostring(Cohort.qualifiers.execution_type)==Outcome
+            and tostring(Cohort.qualifiers.replica_group_id)==Replica, false));
+// Execution outcomes and replicas partition a population. Duplicate facts
+// within a partition invalidate that measurement, independently of delivery.
+let CounterTotals = CounterFacts
+    | summarize Copies=count(), take_any(Valid, Name, Unit, Executions, Amount) by RangeId, Kind, Plan, Outcome, Replica, Category
+    | summarize Bad=countif(Copies != 1 or not(Valid)), Total=sum(Amount), Calls=sum(Executions) by RangeId, Kind, Category, Name, Unit
+    | summarize Invalid=sum(Bad), Values=make_list(bag_pack("category",Category,"name",Name,
+        "unit",bag_pack("kind",Unit),"total",Total,"calls",tostring(Calls)),257) by RangeId, Kind;
+let CheckedBuckets = CheckDeliveries(CounterHeaders,CounterFacts)
+    | join kind=leftouter CounterTotals on RangeId, Kind
+    | extend Measured=iff(Complete and coalesce(Invalid,0)==0, coalesce(Values,dynamic([])),dynamic(null))
+    | summarize Runtime=take_anyif(Measured,Kind=="duration"), WaitTotals=take_anyif(Measured,Kind=="category") by RangeId;
+let History = Buckets
+    | join kind=leftouter CheckedBuckets on RangeId
+    | extend Observation=parse_json(SourceDescription).observation.data
+    | project Kind="history",Data=tostring(bag_pack("from",IntervalFrom,"until",IntervalUntil,"source",SourceId,
+        "collected",CollectedUntil,"comparable",coalesce(Comparable,false),"references",ReferencesComplete,
+        "throughout",tostring(Observation.recording.kind)=="throughout","meaning",iff(Inside and Comparable,Observation.waits,dynamic(null)),
+        "runtime",Runtime,"waits",WaitTotals));
+
+// A hint carries no measurements. Keep summary rows independent of SQL, plan
+// and per-minute sample budgets.
+union History, (LatestInterval | where SelectedEngine=="mssql" | project Kind, Data)
+| take 10001

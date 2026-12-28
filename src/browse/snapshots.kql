@@ -1,0 +1,40 @@
+// Select the latest read before checking its completion. A failed or
+// conflicting head must not silently resurrect an older successful capture.
+let Cutoff = min_of(pAsOf, pUntil);
+let Heads = materialize(Published
+    | where isnotempty(SelectedResourceId) and ResourceId == SelectedResourceId and Engine == SelectedEngine
+    | where SelectedEngine == "mssql" and CollectedUntil <= Cutoff
+    | where Dataset in (Datasets)
+    | summarize Choices=count(), take_any(RangeId, MarkerTrusted, DatabaseIdentified, HasDataset, RangeKind, SourceId, ObservationId, ObservedFrom, ObservedUntil, SourceDescription, Batches, DeliveredRows, ReferencesComplete,
+        ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence) by Dataset, CollectedUntil
+    | summarize arg_max(CollectedUntil, *) by Dataset
+    | where Choices == 1 and MarkerTrusted and DatabaseIdentified and HasDataset and RangeKind == "current" and ReferencesComplete
+    | where not(InsideWindow) or (ObservedUntil >= pFrom and ObservedUntil < pUntil)
+    | extend Observation=parse_json(SourceDescription).observation, Sample=Dataset in ("tables","indexes","operational")
+    | where tostring(Observation.kind) == "snapshot" and ObservedFrom <= ObservedUntil and ObservedUntil <= CollectedUntil
+        and ObservedFrom == todatetime(Observation.data.observed_from) and ObservedUntil == todatetime(Observation.data.observed_until)
+    | project Dataset, RangeId, CollectedUntil, ReferencesComplete, Batches, ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence,
+        Kind=iff(Sample,"sample","definition"), Expected=DeliveredRows,
+        TableName=iff(Sample,"CulpritOperationalV1","CulpritObjectsV1"),
+        StreamName=iff(Sample,"operational-samples","object-definitions"),
+        Binding=tostring(pack_array(SelectedEngine,Dataset,SourceId,ObservationId,ObservedFrom,ObservedUntil)),
+        Contents=tostring(bag_pack("snapshot", Observation.data, "batches", parse_json(Batches), "delivered", DeliveredRows)));
+let Start = toscalar(Heads | summarize min(CollectedUntil));
+// DISTINCT compares all physical fields before projection. Keep the two JSON
+// strings intact. Parsing Details in Kusto would turn local SQL clocks into UTC.
+let Rows = materialize(union
+    (CulpritOperationalV1 | extend Kind="sample", DefinitionVersion=""),
+    (CulpritObjectsV1 | where Dataset in (Datasets) | extend Kind="definition", MeasurementScope="")
+    | where ContractId == pContract and ResourceId == SelectedResourceId and CollectedUntil between (Start .. Cutoff)
+    | where RangeId in (Heads | project RangeId)
+    | distinct *
+    | project Kind, Dataset, RangeId, BatchId, RowOrdinal, CollectedUntil, ResourceKind, SchemaDigest, ReferencesComplete,
+        ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence, Binding=tostring(pack_array(Engine,Dataset,SourceId,ObservationId,ObservedFrom,ObservedUntil)),
+        Contents=tostring(bag_pack("NativeSource", NativeSource, "FactKind", FactKind, "FactKey", FactKey,
+            "MeasurementScope", MeasurementScope, "DefinitionVersion", DefinitionVersion,
+            "DetailState", DetailState, "DetailSha256", DetailSha256, "Details", Details, "DefinitionPayloads", DefinitionPayloads)));
+// A successful empty snapshot is represented by its marker even with no facts.
+union (Heads | project Kind, Dataset, RangeId, BatchId="", RowOrdinal=long(0), Contents),
+    (Rows | project Kind, Dataset, RangeId, BatchId, RowOrdinal, Contents)
+| join kind=leftsemi (CheckDeliveries(Heads, Rows) | where Complete) on RangeId, Kind
+| project Dataset, RangeId, BatchId, RowOrdinal, Contents

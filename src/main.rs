@@ -8,6 +8,8 @@ mod capacity;
 mod config;
 #[cfg(feature = "local-azure-cli")]
 mod local_azure;
+#[cfg(feature = "local-azure-cli")]
+mod local_origin;
 mod mcp;
 mod metadata;
 mod pages;
@@ -61,6 +63,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|_| "127.0.0.1:8080".into());
     #[cfg(feature = "local-azure-cli")]
     local_azure::require_loopback(&bind, &config.public_url)?;
+    #[cfg(feature = "local-azure-cli")]
+    let local_origin = config.public_url.clone();
     let metadata = config
         .metadata_db
         .as_deref()
@@ -85,6 +89,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .fallback_service(
             ServeDir::new("dist").not_found_service(ServeFile::new("dist/index.html")),
         );
+    #[cfg(feature = "local-azure-cli")]
+    let routes = routes.layer(middleware::from_fn_with_state(
+        local_origin,
+        local_origin::canonical,
+    ));
     let listener = TcpListener::bind(&bind).await?;
     eprintln!("Culprit Fleet listening on {}", listener.local_addr()?);
     axum::serve(listener, routes)

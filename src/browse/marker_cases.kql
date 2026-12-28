@@ -4,6 +4,7 @@ let pDatabase = "orders";
 let pVisible = "[]";
 let pAsOf = datetime(2026-01-02T00:00:00Z);
 let pUntil = pAsOf;
+let pFrom = pUntil - 1h;
 let Probe = (Scenario:string, ExpectedHead:string) {
     let Stored = datatable(Test:string, Revision:long, Copy:string) [
         "all", 1, "same",
@@ -21,10 +22,13 @@ let Probe = (Scenario:string, ExpectedHead:string) {
         CollectedUntil=pUntil-(4-Revision)*1m, CaptureSequence=Revision,
         ResourceId="owner", HasDatabaseSelector=true, ResourceKind="database",
         DatabaseSelector=iff(Copy == "other-owner","other",pDatabase), Engine="mssql",
-        HasAnalysisId=false, RangeKind="current", Dataset="tables",
+        HasAnalysisId=false, RangeKind="current", HasDataset=true, Dataset="tables",
         OwnerEpoch=long(1), OutboxId="queue", ReferencesComplete=true,
-        SourceDescription='{"observation":{"kind":"snapshot","data":{}}}',
+        SourceId="catalog", ObservationId=strcat("tables-", Revision), DatabaseIdentified=true,
+        ObservedFrom=pFrom, ObservedUntil=pFrom+1m,
         Batches="[]", DeliveredRows=iff(Revision == 3,long(0),long(1))
+    | extend SourceDescription=tostring(bag_pack("observation",bag_pack("kind","snapshot","data",
+        bag_pack("observed_from",ObservedFrom,"observed_until",ObservedUntil))))
     | project-away Test, Revision, Copy;
     $RETRIES
     $CATALOG_HEADS

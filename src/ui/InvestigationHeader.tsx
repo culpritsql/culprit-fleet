@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from "react";
 import { AlertTriangle, ArrowUpRight, FolderGit2, RefreshCw } from "lucide-react";
 import type { DatabaseContext } from "./databaseDirectory";
 import type { IncidentView } from "./incidentIndex";
-import { incidentEpisodes } from "./incidentEpisodes";
+import { incidentEpisodes, incidentTone } from "./incidentEpisodes";
 import type { WarehouseConnectionRef } from "./api";
 import type { InvestigationClock } from "./investigationClock";
 import { RangeSelection } from "./ArchiveRange";
@@ -41,7 +41,7 @@ function tabLabels(): Record<Section, string> {
 function InvestigationTabs({ section, view }: Pick<HeaderProps, "section" | "view">) {
   const episodes = incidentEpisodes(view?.report);
   const incidentCount = episodes.length;
-  const hasActiveIncident = episodes.some(({ head }) => head.entry.lifecycle === "active");
+  const hasActiveIncident = view && episodes.some(({ head }) => incidentTone(head.entry, view.report.from) === "danger");
   const locale = useLocale();
   const tabsRef = useRef<HTMLElement>(null);
   useLayoutEffect(() => {

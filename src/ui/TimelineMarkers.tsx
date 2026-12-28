@@ -3,9 +3,11 @@ import { ArrowRight, Layers, ShieldAlert, Unlink } from "lucide-react";
 import { EventIcon, eventTone } from "../../vendor/culprit/app/src/components/EventIcon";
 import { w } from "./i18n";
 import type { InspectMarker } from "./useTimelineCursor";
-import { putRange, sectionUrl, spaClick, type ArchiveRange } from "./navigation";
+import { spaClick, type ArchiveRange } from "./navigation";
 import {
   eventTime,
+  eventLink,
+  canOpenEvent,
   groupMarkers,
   percent,
   position,
@@ -22,16 +24,6 @@ function icon(event: TimelineEvent) {
 function tone(event: TimelineEvent) {
   if (event.kind !== "change") return event.kind;
   return event.change.minor ? "minor" : eventTone(event.change.kind);
-}
-
-function eventLink(event: TimelineEvent, selection: ArchiveRange) {
-  const link = new URL(
-    sectionUrl(event.kind === "deadlock" ? "resources" : "incident"),
-    location.href,
-  );
-  putRange(link.searchParams, selection);
-  if (event.kind === "incident") link.searchParams.set("incident", event.revision);
-  return link.pathname + link.search;
 }
 
 function timing(event: TimelineEvent, range: Period) {
@@ -56,7 +48,7 @@ export function TimelineEventRows({
         <li key={event.id} className={"kind-" + tone(event)}>
           {icon(event)}
           <div>
-            {event.kind === "change" ? (
+            {!canOpenEvent(event) ? (
               <strong>{event.label}</strong>
             ) : (
               <a href={eventLink(event, selection)} onClick={spaClick}>
@@ -133,7 +125,7 @@ export function TimelineMarkers({
           const style = { left: percent(offset) };
           const span = event.kind === "incident" && event.until > event.from;
           const classes = "corr-marker kind-" + tone(event);
-          if (!multiple && event.kind !== "change") {
+          if (!multiple && canOpenEvent(event)) {
             return (
               <a
                 key={event.id}

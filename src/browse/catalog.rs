@@ -5,22 +5,22 @@ mod presentation;
 #[cfg(test)]
 mod tests;
 
-use super::{
-    source::{BrowseQuery, BrowseSource, columns},
-    workers::check_active,
-};
+use super::{source::BrowseSource, workers::check_active};
 use capture::Capture;
 use culprit_core::facts::MssqlFact;
 use culprit_model::{ErrorDetail, Result, UtcInstant, error_detail::DeliveryProblem};
-use culprit_mssql::{catalog::indexes::MssqlIndexParentKind, dataset::MssqlDataset};
-use culprit_protocol::{DatasetFields, WarehouseWindowQuery};
+use culprit_mssql::catalog::indexes::MssqlIndexParentKind;
+use culprit_protocol::WarehouseWindowQuery;
 use presentation::Schema;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use tokio_util::sync::CancellationToken;
 
-type Dataset = DatasetFields<MssqlDataset>;
+use super::snapshots::Dataset;
+
+pub(super) const QUERY: &str = concat!(include_str!("catalog.kql"), include_str!("snapshots.kql"));
+
 const REQUIRED: [Dataset; 4] = [
     Dataset::Tables,
     Dataset::Columns,
@@ -53,32 +53,11 @@ pub(super) async fn read(
     source: &BrowseSource,
     request: &WarehouseWindowQuery,
 ) -> Result<Option<Snapshot>> {
-    request.validate()?;
-    let query = BrowseQuery {
-        incident_revision: None,
-        selector: Some(&request.resource),
-        from: &request.window.from,
-        until: &request.window.until,
-        as_of: &request.as_of,
-        projection: include_str!("catalog.kql"),
-        columns: columns(&[
-            ("Dataset", "string"),
-            ("RangeId", "string"),
-            ("BatchId", "string"),
-            ("RowOrdinal", "long"),
-            ("Contents", "string"),
-        ]),
-        row_limit: 10_001,
-        byte_limit: 16 * 1024 * 1024,
-    };
-    match source.query(query).await {
-        Ok(table) => {
+    match super::snapshots::read(source, request, QUERY).await {
+        Ok(rows) => {
             let cutoff =
                 UtcInstant::parse(&request.as_of)?.min(UtcInstant::parse(&request.window.until)?);
-            Ok(Some(Snapshot {
-                rows: table.rows,
-                cutoff,
-            }))
+            Ok(Some(Snapshot { rows, cutoff }))
         }
         Err(error) if error.detail == Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)) => {
             Ok(None)

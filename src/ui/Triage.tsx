@@ -1,6 +1,7 @@
-import { Radio, CheckCircle2 } from "lucide-react";
+import { Radio, CheckCircle2, Clock3 } from "lucide-react";
 import type { IncidentView } from "./incidentIndex";
-import { selectedEpisodes } from "./incidentEpisodes";
+import { selectedEpisodes, openBeforeWindow } from "./incidentEpisodes";
+import { incidentStatus } from "./incidentStatus";
 import { RevisionHistory } from "./RevisionHistory";
 import type { WarehouseWindowReport } from "../../vendor/culprit/app/src/gen/WarehouseWindowReport";
 import { attribution } from "./caseFacts";
@@ -22,10 +23,8 @@ type Incident = IncidentView["report"]["incidents"][number];
 
 function observedTime(incident: Incident, reference: string) {
   const { entry } = incident;
-  const started = entry.lifecycle === "active";
-  const timestamp = started ? entry.first_seen_at : entry.last_seen_at;
-  const relative = relativeAge(timestamp, reference);
-  const label = (started ? w.beganAt : w.seenAt).replace("{time}", relative || stamp(timestamp));
+  const timestamp = entry.last_seen_at;
+  const label = w.seenAt.replace("{time}", relativeAge(timestamp, reference) || stamp(timestamp));
   const span = Date.parse(entry.last_seen_at) - Date.parse(entry.first_seen_at);
   return span > 0 ? label + " · " + w.lastedFor.replace("{span}", formatDurationMs(span)) : label;
 }
@@ -40,20 +39,23 @@ function SituationBanner({
   windowReport: Pick<WarehouseWindowReport, "telemetry"> | null;
 }) {
   useLocale();
-  const active = incidents.filter((item) => item.entry.lifecycle === "active");
-  const ongoing = active.length > 0;
+  const active = incidents.filter(({entry}) => entry.lifecycle === "active");
+  const uncertain = incidents.filter(({entry}) => entry.lifecycle === "uncertain");
+  const open = active.length ? active : uncertain;
+  const ongoing = open.length > 0;
   // A resolved case alone cannot claim recovery for a mixed or uncertain set.
   if (!ongoing && !incidents.every((item) => item.entry.lifecycle === "resolved")) return null;
-  const primary =
-    active[0] ??
-    incidents.reduce<Incident | null>(
-      (latest, item) =>
-        !latest || Date.parse(item.entry.last_seen_at) > Date.parse(latest.entry.last_seen_at)
-          ? item
-          : latest,
-      null,
-    );
+  const primary = (ongoing ? open : incidents).reduce<Incident | null>(
+    (latest, item) =>
+      !latest || Date.parse(item.entry.last_seen_at) > Date.parse(latest.entry.last_seen_at)
+        ? item
+        : latest,
+    null,
+  );
   if (!primary) return null;
+  const carried = openBeforeWindow(primary.entry, view.report.from);
+  const unconfirmed = primary.entry.lifecycle === "uncertain";
+  const label = incidentStatus(primary.entry, view.report.from);
   const time = observedTime(primary, view.report.recorded_before);
   const status = attribution[primary.case.status];
   const title =
@@ -61,18 +63,18 @@ function SituationBanner({
       ? w.activeInWindow.replace("{n}", quantity(active.length))
       : primary.entry.title;
   const sample = resourceSamples(windowReport?.telemetry, view.report).at(-1);
-  const Icon = ongoing ? Radio : CheckCircle2;
-  const tone = ongoing ? "ongoing" : "recovered";
+  const Icon = carried || unconfirmed ? Clock3 : ongoing ? Radio : CheckCircle2;
+  const tone = carried || unconfirmed ? "stale" : ongoing ? "ongoing" : "recovered";
   return (
     <section className={`situation-banner situation-${tone}`} aria-label={w.dbSituation}>
       <div className="situation-main">
         <span className={`situation-pill pill-${tone}`}>
           <Icon size={13} />
-          {ongoing ? w.ongoingIncident : w.recovered}
+          {label}
         </span>
         <div className="situation-copy">
           <strong>{ongoing ? title : time}</strong>
-          <span>
+          <span title={stamp(primary.entry.last_seen_at)}>
             {ongoing ? time : (primary.case.headline?.text ?? status)}
             {active.length === 1 && ` · ${status}`}
           </span>
@@ -139,6 +141,7 @@ export function Triage({ scope, range, reads, revisionId, knownMeta }: TriagePro
         windowReport={observed}
         incidentReport={view?.report ?? null}
         publishedDeadlocks={signals?.deadlocks}
+        totals={reads.totals}
         advisors={advisors}
         range={range}
       />

@@ -16,21 +16,25 @@ import { Storage } from "./resources/Storage";
 import { UsageCharts } from "./resources/UsageCharts";
 import { Waits } from "./resources/Waits";
 
+import type { QueryTotals } from "./publishedPages";
+
 export function ResourcesView({
   data,
   range,
   scope,
   showEmpty = true,
+  totals,
 }: {
   showEmpty?: boolean;
+  totals?: QueryTotals | null;
   data: Pick<WarehouseWindowReport, "telemetry" | "discovery_complete">;
   range: ArchiveRange;
   scope: ArchiveScope;
 }) {
   const { telemetry } = data;
   const { charts, waits, hasSamples, nodeResources, latestStorage, latestClerks } = useMemo(
-    () => measurements(telemetry, range),
-    [telemetry, range.from, range.until],
+    () => measurements(telemetry, range, totals),
+    [telemetry, range.from, range.until, totals],
   );
   const activity = telemetry?.activity ?? [];
   const deadlocks = telemetry?.deadlocks ?? [];

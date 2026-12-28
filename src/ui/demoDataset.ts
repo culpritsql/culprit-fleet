@@ -1,10 +1,13 @@
+import { indexFindingCase, identifyPlans } from "./demo/attribution";
+import { atRevision, visibleIncidents } from "./demo/incidentPages";
 import type { DerivedCase, Participant } from "./archiveTypes";
 import type { DerivedStatement } from "../../vendor/culprit/app/src/gen/DerivedStatement";
 import type { DiagnosticCaptureRef } from "../../vendor/culprit/app/src/gen/DiagnosticCaptureRef";
 import type { BlockingReport, Changes, CollectedQueryWindowAnalysis, CompletedSpillEntry, CompletedSpillReport, JobExecutionEvent, MemoryClerkReport, PlanVariant, StorageReport, WindowOriginal, Workload } from "./archiveTypes";
 import sampleReportJson from "../../vendor/culprit/fixtures/demo/mssql-demo.report.json" with { type: "json" };
 import { partial, fromRust } from "../../vendor/culprit/app/src/test/fixtures";
-import { warehouseArtifactCase } from "../../vendor/culprit/app/src/test/warehouse-artifacts";
+import { demoPlans, readDemoPlans } from "./demo/planDefinitions";
+import { sameDatabase } from "./archiveAccess";
 import { warehouseIncidentCase } from "../../vendor/culprit/app/src/test/warehouse-incidents";
 import { warehouseWindowCase } from "../../vendor/culprit/app/src/test/warehouse-windows";
 import type { Deadlock } from "../../vendor/culprit/app/src/gen/Deadlock";
@@ -48,6 +51,7 @@ function buildBaselineSeekPlan(regressed: Plan): Plan {
     Math.max(0.032, regressed.total_cost / 151.4).toFixed(4),
   );
   base.warnings = [];
+  base.raw = null;
   const rewriteScan = (node: PlanNode): boolean => {
     const lower = node.op.toLowerCase();
     if (lower.includes("scan")) {
@@ -96,6 +100,7 @@ function prepareDemoWorkload(raw: Workload): Workload {
       captured_plan: baseline,
     };
     if (targetQuery.plans.length < 2) {
+      targetQuery.plan_id = "plan-4189";
       targetQuery.plans = [
         partial<PlanVariant>({
           id: "plan-4102",
@@ -121,7 +126,7 @@ function prepareDemoWorkload(raw: Workload): Workload {
   return copy;
 }
 
-export const workload: Workload = prepareDemoWorkload(sample.workload!);
+export const workload: Workload = identifyPlans(prepareDemoWorkload(sample.workload!));
 export const sampleDeadlocks: Deadlock[] = sample.deadlocks?.deadlocks ?? [];
 export const around = sample.taken_at;
 
@@ -137,7 +142,6 @@ interface SeedEntry {
   name: string;
   engine: WarehouseFleetRow["engine"];
   environment: string;
-  active: number;
   high: number;
   regressions: number;
   freshness: WarehouseFleetRow["freshness"];
@@ -150,7 +154,6 @@ const seeds: SeedEntry[] = [
     name: "Checkout",
     engine: "mssql",
     environment: "Production",
-    active: 3,
     high: 2,
     regressions: 1,
     freshness: "observed",
@@ -173,7 +176,6 @@ const seeds: SeedEntry[] = [
     name: "Orders",
     engine: "postgres",
     environment: "Production",
-    active: 2,
     high: 1,
     regressions: 1,
     freshness: "observed",
@@ -196,7 +198,6 @@ const seeds: SeedEntry[] = [
     name: "Ledger",
     engine: "mssql",
     environment: "Production",
-    active: 1,
     high: 1,
     regressions: 0,
     freshness: "partial",
@@ -219,7 +220,6 @@ const seeds: SeedEntry[] = [
     name: "Fulfillment",
     engine: "mysql",
     environment: "Production",
-    active: 0,
     high: 1,
     regressions: 0,
     freshness: "stale",
@@ -238,7 +238,6 @@ const seeds: SeedEntry[] = [
     name: "Catalog",
     engine: "postgres",
     environment: "Production",
-    active: 0,
     high: 0,
     regressions: 0,
     freshness: "observed",
@@ -261,7 +260,6 @@ const seeds: SeedEntry[] = [
     name: "Customer insights",
     engine: "mysql",
     environment: "Analytics",
-    active: 0,
     high: 1,
     regressions: 1,
     freshness: "observed",
@@ -280,7 +278,6 @@ const seeds: SeedEntry[] = [
     name: "Inventory",
     engine: "postgres",
     environment: "Staging",
-    active: 0,
     high: 0,
     regressions: 0,
     freshness: "observed",
@@ -299,7 +296,6 @@ const seeds: SeedEntry[] = [
     name: "Billing",
     engine: "mssql",
     environment: "Staging",
-    active: 0,
     high: 0,
     regressions: 0,
     freshness: "observed",
@@ -316,42 +312,8 @@ const seeds: SeedEntry[] = [
   },
 ];
 
-export const rows: WarehouseFleetRow[] = seeds.map((seed, i) => {
-  const at = before(seed.freshness === "stale" ? 7200 : i * 14);
-  return {
-    resource_id: seed.name,
-    selector: i ? { ...resource, database: i.toString(16).repeat(64) } : resource,
-    database_name: seed.name,
-    engine: seed.engine,
-    environment: seed.environment,
-    needs_attention:
-      seed.active > 0 || seed.high > 0 || seed.regressions > 0 || seed.freshness !== "observed",
-    active_incidents: seed.active,
-    high_findings: seed.high,
-    freshness: seed.freshness,
-    connection_alias: seed.name.toLowerCase().replace(/\s+/g, "-"),
-    shared_group: seed.sharedGroup,
-    latest_collected_from: at,
-    latest_collected_until: at,
-    latest_observed_from: at,
-    latest_observed_until: at,
-    uncertain_incidents: 0,
-    actionable_findings: seed.high + 1,
-    recent_regressions: seed.regressions,
-    recent_changes: 2,
-    input_read_complete: seed.freshness !== "partial",
-    output_coverage: {
-      incidents: { state: "evaluated" },
-      findings: { state: "evaluated" },
-      changes: { state: "evaluated" },
-    },
-    limitations: [],
-    telemetry: seed.telemetry,
-  };
-});
-
 const checkoutUpdate = workload.queries.find((q) => q.id === "138")!;
-checkoutUpdate.native_identity = { query_id: checkoutUpdate.id, qualifiers: {} };
+
 
 type DemoCause = "blocking" | "lag" | "deadlock";
 
@@ -464,23 +426,32 @@ function buildIncidentCase(opts: {
   report.discovery_complete = true;
   report.history.limitations = [];
   const episode = report.incidents[0]!;
-  episode.entry.title = opts.title;
-  Object.assign(episode.entry, {
-    first_seen_at: before(180),
-    last_seen_at: before(opts.lifecycle === "active" ? 12 : 84),
-    recorded_at: before(opts.lifecycle === "active" ? 8 : 70),
-    lifecycle: opts.lifecycle,
+  const firstSeen = before(opts.historySteps[0]!.offsetSec + 5);
+  report.history.entries = opts.historySteps.map((step, index) => {
+    const last = index === opts.historySteps.length - 1;
+    const observed = step.offsetSec + (step.lifecycle === "resolved" ? 14 : 4);
+    return {
+      ...structuredClone(episode.entry),
+      episode_id: opts.database,
+      title: opts.title,
+      revision: String(index + 1),
+      revision_id: opts.database.slice(0, 62) + (index + 1).toString(16).padStart(2, "0"),
+      previous_revision: index === 0 ? null : String(index),
+      predecessor_selected: index > 0,
+      first_seen_at: firstSeen,
+      last_seen_at: before(observed),
+      recorded_at: before(step.offsetSec),
+      analysis: last ? "analyzed" : "pending",
+      issue: null,
+      reasons: [],
+      evidence: [],
+      input_references: 0,
+      phase: step.lifecycle === "resolved" ? "Recovery observed." : "Last observed active.",
+      lifecycle: step.lifecycle,
+      next_step: step.stepNote,
+    };
   });
-
-  report.history.entries = opts.historySteps.map((step, idx) => ({
-    ...structuredClone(episode.entry),
-    revision: String(idx + 1),
-    revision_id: `${opts.dbName.toLowerCase()}-rev-${idx + 1}`,
-    recorded_at: before(step.offsetSec),
-    lifecycle: step.lifecycle,
-    next_step: step.stepNote,
-  }));
-
+  episode.entry = report.history.entries.at(-1)!;
   episode.display.database_name = opts.dbName;
   episode.display.environment = opts.env;
   episode.victim_summary = opts.victimSummary;
@@ -490,6 +461,7 @@ function buildIncidentCase(opts: {
   );
   episode.developer_action = opts.action;
   episode.verification = opts.verify;
+  report.incidents = [atRevision(episode, episode.entry)];
   base.analysis_limitations = [];
   return base;
 }
@@ -606,6 +578,48 @@ export const emptyIncidentView: WarehouseIncidentView = structuredClone(view);
 emptyIncidentView.report.incidents = [];
 emptyIncidentView.report.history.entries = [];
 emptyIncidentView.report.history.limitations = [];
+
+const incidentsByDatabase = new Map(
+  [view, ordersIncident, ledgerIncident].map(incident => [incident.report.database, incident]),
+);
+
+export const rows: WarehouseFleetRow[] = seeds.map((seed, i) => {
+  const at = before(seed.freshness === "stale" ? 7200 : i * 14);
+  const selector = i ? { ...resource, database: i.toString(16).repeat(64) } : resource;
+  const active = incidentsByDatabase.get(selector.database)?.report.incidents.filter(
+    incident => incident.entry.lifecycle === "active",
+  ).length ?? 0;
+  return {
+    resource_id: seed.name,
+    selector,
+    database_name: seed.name,
+    engine: seed.engine,
+    environment: seed.environment,
+    needs_attention:
+      active > 0 || seed.high > 0 || seed.regressions > 0 || seed.freshness !== "observed",
+    active_incidents: active,
+    high_findings: seed.high,
+    freshness: seed.freshness,
+    connection_alias: seed.name.toLowerCase().replace(/\s+/g, "-"),
+    shared_group: seed.sharedGroup,
+    latest_collected_from: at,
+    latest_collected_until: at,
+    latest_observed_from: at,
+    latest_observed_until: at,
+    uncertain_incidents: 0,
+    actionable_findings: seed.high + 1,
+    recent_regressions: seed.regressions,
+    recent_changes: 2,
+    input_read_complete: seed.freshness !== "partial",
+    output_coverage: {
+      incidents: { state: "evaluated" },
+      findings: { state: "evaluated" },
+      changes: { state: "evaluated" },
+    },
+    limitations: [],
+    telemetry: seed.telemetry,
+  };
+});
 
 function regionalRows(names: string[], stale = false): WarehouseFleetRow[] {
   return rows
@@ -733,27 +747,14 @@ export function incidentForResource(
   archive: DemoArchive,
   dbId: string,
 ): WarehouseIncidentView {
-  const rowMeta = findRowMeta(archive, dbId);
-  if (!archive.checkout) {
-    const empty = structuredClone(emptyIncidentView);
-    empty.report.database = dbId;
-    empty.report.from = workload.window_start!;
-    empty.report.until = around;
-    empty.report.recorded_before = around;
-    empty.report.discovery_complete = true;
-    return empty;
-  }
-  if (dbId === resource.database) return structuredClone(view);
-  if (dbId === "1".repeat(64)) return structuredClone(ordersIncident);
-  if (dbId === "2".repeat(64)) return structuredClone(ledgerIncident);
-
+  const incident = archive.checkout && incidentsByDatabase.get(dbId);
+  if (incident) return structuredClone(incident);
   const empty = structuredClone(emptyIncidentView);
   empty.report.database = dbId;
   empty.report.from = workload.window_start!;
   empty.report.until = around;
   empty.report.recorded_before = around;
   empty.report.discovery_complete = true;
-  void rowMeta;
   return empty;
 }
 
@@ -907,7 +908,7 @@ function buildWindowTelemetry(
     const t = idx / (steps - 1);
     const wave = Math.sin(t * Math.PI * 3.2) * 4;
     const spike =
-      rowMeta.active_incidents > 0
+      rowMeta.active_incidents > 0 || dbId === resource.database
         ? Math.exp(-Math.pow((t - 0.68) / 0.13, 2))
         : Math.exp(-Math.pow((t - 0.45) / 0.22, 2)) * 0.25;
     const cpu = isAnalytics
@@ -1026,7 +1027,7 @@ function buildWindowTelemetry(
                 category: "Lock",
                 wait_type: "LCK_M_X",
                 wait_ms: Math.round(
-                  (rowMeta.active_incidents > 0 ? 2900 : 220) * surge,
+                  (rowMeta.selector.database === resource.database ? 2900 : 220) * surge,
                 ),
                 signal_wait_ms: 45,
                 waiting_tasks: Math.round(18 * surge),
@@ -1172,17 +1173,17 @@ function buildWindowTelemetry(
           until: new Date(fromMs + span * 0.68).toISOString(),
         },
         read_complete: true,
-        active_sessions: isAnalytics ? 28 : rowMeta.active_incidents > 0 ? 19 : 8,
+        active_sessions: isAnalytics ? 28 : rowMeta.selector.database === resource.database ? 19 : 8,
         blocked_sessions:
           dbId === resource.database ? 3 : isLedger ? 2 : 0,
         idle_in_transaction_sessions:
           dbId === resource.database || isOrders ? 1 : 0,
         waiting_on_lock_sessions:
           dbId === resource.database ? 3 : isLedger ? 2 : 0,
-        max_elapsed_ms: rowMeta.active_incidents > 0 ? 42850n : 640n,
+        max_elapsed_ms: rowMeta.selector.database === resource.database ? 42850n : 640n,
         max_wait_ms:
-          dbId === resource.database ? 42100n : rowMeta.active_incidents > 0 ? 1850n : 42n,
-        max_transaction_age_ms: rowMeta.active_incidents > 0 ? 42850n : 910n,
+          dbId === resource.database ? 42100n : rowMeta.selector.database === resource.database ? 1850n : 42n,
+        max_transaction_age_ms: rowMeta.selector.database === resource.database ? 42850n : 910n,
         blocking,
       },
     ],
@@ -1641,6 +1642,7 @@ function populatePublishedAnalysis(
       qualification: "",
     };
     clone.finding.display = pub.context.description.display;
+    clone.finding.case.participants.entries = [];
     clone.finding.finding = partial<Finding>({
       id,
       check: id.split(":")[0] ?? "check",
@@ -2014,13 +2016,15 @@ function populatePublishedAnalysis(
       qualification: "",
     };
     firstSchema.finding.finding = indexFinding;
+    firstSchema.finding.display = pub.context.description.display;
+    firstSchema.finding.case = indexFindingCase(firstSchema.finding.case, indexFinding, workload);
 
     pub.findings = [
       firstSchema,
       makeFinding(
         "covering_index:shop.customers",
         "indexes",
-        rowMeta.active_incidents > 0 ? "high" : "medium",
+        rowMeta.selector.database === resource.database ? "high" : "medium",
         "Key lookup on shop.customers (ix_customers_email) drives 151× plan regression and lock cycles",
         "Queries filtering by email perform 1,200 key lookups per window into PK_customers to fetch name and segment, escalating lock duration and triggering read/write deadlocks.",
         [
@@ -2354,10 +2358,7 @@ export function sampleWindow(
     archive,
     request.resource.database,
   );
-  report.incidents = structuredClone(matchedIncident.report);
-  report.incidents.from = request.window.from;
-  report.incidents.until = request.window.until;
-  report.incidents.recorded_before = request.as_of;
+  report.incidents = visibleIncidents(matchedIncident, request);
   report.incident_limitations = [];
 
   report.telemetry = buildWindowTelemetry(
@@ -2373,18 +2374,6 @@ export function sampleWindow(
   const published = Date.parse(request.as_of);
 
   if (archive.checkout && request.resource.database === resource.database) {
-    const observedIncident = (
-      entry: (typeof view.report.history.entries)[number],
-    ) =>
-      Date.parse(entry.recorded_at) <= published &&
-      Date.parse(entry.first_seen_at) < until &&
-      Date.parse(entry.last_seen_at) >= from;
-    report.incidents.incidents = report.incidents.incidents.filter((item) =>
-      observedIncident(item.entry),
-    );
-    report.incidents.history.entries =
-      report.incidents.history.entries.filter(observedIncident);
-
     if (published < Date.parse(around)) {
       report.published = [];
       return report;
@@ -2420,22 +2409,16 @@ export function sampleWindow(
   }
 
   if (request.view !== "published-answers") {
-    const engineWorkload = buildDatabaseWorkload(
-      rowMeta.database_name,
-      rowMeta.engine,
-      workload,
-    );
+    const { workload: engineWorkload, scope, references } = plansFor(rowMeta);
     report.workload = {
       kind: "evaluated",
       analysis: partial<CollectedQueryWindowAnalysis>({
         sections: [
           {
-            plan_references: {},
+            engine: rowMeta.engine,
+            plan_references: references,
             analysis_id: `sample-${rowMeta.engine}-${rowMeta.database_name.toLowerCase()}`,
-            scope_id:
-              rowMeta.selector.database === resource.database
-                ? "9f4c2b81e0a4" + resource.namespace_id.slice(12)
-                : rowMeta.selector.database,
+            scope_id: scope,
             native_scope_qualified: true,
             population: {
               kind: "population",
@@ -2480,31 +2463,17 @@ export function sampleWindow(
   return report;
 }
 
+function plansFor(row: WarehouseFleetRow) {
+  const measured = buildDatabaseWorkload(row.database_name, row.engine, workload);
+  return demoPlans(row, measured === workload ? measured : identifyPlans(measured));
+}
+
 export function sampleArtifacts(
   archive: DemoArchive,
   query: WarehouseArtifactQuery,
 ) {
-  void archive;
-  const topPlan = workload.queries.find((q) => q.plan != null)?.plan ?? null;
-  const report = warehouseArtifactCase(
-    query,
-    "COMPLETE_RETAINED_BODY",
-    topPlan,
-  );
-  for (const record of report.records) {
-    for (const item of record.artifacts) {
-      if (
-        item.kind === "sql" &&
-        item.payload.kind === "complete" &&
-        item.payload.payload.state === "available"
-      ) {
-        item.payload.payload.text =
-          "UPDATE checkout.orders SET status = @status WHERE id = @order_id";
-      }
-    }
-  }
-  report.qualifications = ["Verified original record from object recovery."];
-  return report;
+  const row = archive.rows.find(({ selector }) => sameDatabase(selector, query.resource));
+  return readDemoPlans(query, row ? plansFor(row) : undefined);
 }
 
 function flattenPlan(root: PlanNode): PlanNode[] {

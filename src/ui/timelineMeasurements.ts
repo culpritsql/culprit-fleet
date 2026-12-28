@@ -34,7 +34,11 @@ function sessionBars(activity: ReturnType<typeof sessionObservation>[]) {
   return { bars, peak };
 }
 
-export function telemetryLanes(report: TimelineProps["windowReport"], range: ArchiveRange) {
+export function telemetryLanes(
+  report: TimelineProps["windowReport"],
+  range: ArchiveRange,
+  totals?: TimelineProps["totals"],
+) {
   const samples = resourceSamples(report?.telemetry, range);
   const series = resourceMetrics.flatMap(({ key, label, tone }) => {
     const stats = resourceSeries(samples, key);
@@ -50,7 +54,7 @@ export function telemetryLanes(report: TimelineProps["windowReport"], range: Arc
     bucket.from < bucket.until &&
     bucket.ms > 0 &&
     Number.isFinite(bucket.ms);
-  const waits = waitIntervals(report?.telemetry, range)
+  const databaseWaits = waitIntervals(report?.telemetry, range)
     .map((interval) => {
       const segments = interval.waits
         .filter((entry) => entry.wait_ms > 0)
@@ -64,6 +68,33 @@ export function telemetryLanes(report: TimelineProps["windowReport"], range: Arc
         ms: segments.reduce((sum, entry) => sum + entry.ms, 0),
         segments,
       };
+    })
+    .filter(inside);
+  // One wait source per lane. Never add categorized Query Store waits
+  // to a database counter delta that may already include them.
+  // One Query Store period is a single aggregate, not a series. Its values
+  // belong to the interval summary and must not follow the cursor through time.
+  const intervals = totals && totals.intervals.length > 1 ? totals.intervals : [];
+  const queryWaits = intervals
+    .map((interval) => {
+      const segments = (interval.waits ?? [])
+        .filter(({ ms }) => ms > 0)
+        .map(({ ms, class: kind }) => ({ tone: waitTone(kind ?? "other"), ms }));
+      return {
+        from: Date.parse(interval.from),
+        until: Date.parse(interval.until),
+        ms: segments.reduce((sum, segment) => sum + segment.ms, 0),
+        segments,
+      };
+    })
+    .filter(inside);
+  const queryExecution = intervals
+    .flatMap(({ from, until, runtime }) => {
+      if (!runtime) return [];
+      const ms = runtime.duration_ms;
+      return [
+        { from: Date.parse(from), until: Date.parse(until), ms, segments: [{ tone: "cpu", ms }] },
+      ];
     })
     .filter(inside);
   const workload = report?.workload;
@@ -95,8 +126,10 @@ export function telemetryLanes(report: TimelineProps["windowReport"], range: Arc
     samples: samples.map((sample) => ({ ms: Date.parse(sample.at), sample })),
     series,
     ceiling,
-    waits,
-    execution,
+    waits: databaseWaits.length ? databaseWaits : queryWaits,
+    queryWaits: !databaseWaits.length && !!queryWaits.length,
+    execution: queryExecution.length ? queryExecution : execution,
+    queryExecution: !!queryExecution.length,
     activity,
     sessions: sessionBars(activity),
   };

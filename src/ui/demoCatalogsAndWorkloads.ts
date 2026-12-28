@@ -1785,6 +1785,10 @@ function materializeWorkload(
 ): Workload {
   const copy = structuredClone(base);
   copy.source = source;
+  // These databases supply per-statement totals only. The interval series is
+  // a separate Checkout observation and must stay with its source.
+  copy.timeline = null;
+  copy.hourly_time_ms = null;
   const winStart = copy.window_start;
   const winEnd = copy.window_end;
 
@@ -1833,6 +1837,10 @@ function materializeWorkload(
       executions: s.execs,
       cpu_time_ms: s.cpu,
       logical_reads: s.reads,
+      native_identity: { query_id: s.id, qualifiers: {} },
+      native_plan_identity: undefined,
+      query_hash: null,
+      plan_id: variants.at(-1)!.id,
       plan: s.activePlan,
       plan_history: s.baselinePlan
         ? {

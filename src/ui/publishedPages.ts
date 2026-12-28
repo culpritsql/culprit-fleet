@@ -1,3 +1,4 @@
+import type { WaitClass } from "../../vendor/culprit/app/src/gen/WaitClass";
 import type { Severity } from "../../vendor/culprit/app/src/gen/Severity";
 import type { StatementComparison } from "./StatementChanges";
 import type { StatementOrigin } from "../../vendor/culprit/app/src/gen/StatementOrigin";
@@ -19,6 +20,52 @@ export type PublicationCoverage = {
   first: string;
   last: string;
   complete: boolean;
+};
+
+export type DatabaseOperations = {
+  observed_at: string;
+  files: {
+    name: string;
+    kind: "data" | "log" | "temp" | "other";
+    description: string | null;
+    basis: "allocated" | "container-used" | "snapshot-maximum" | "unknown";
+    bytes: string;
+    used_bytes: string | null;
+    state: string | null;
+  }[];
+  allocations: {
+    name: string | null;
+    kind: "data" | "log";
+    total_bytes: string | null;
+    used_bytes: string | null;
+    limit_bytes: string | null;
+    growth_enabled: boolean | null;
+  }[];
+  log_usage_denied: boolean;
+  queues: {
+    kind: "memory-grants" | "compilation-requests" | "worker-tasks";
+    count: string;
+    minimum_wait_ms: number;
+    longest_wait_ms: string | null;
+  }[];
+  version_store: {
+    off_row_kibibytes: string | null;
+    online_index_kibibytes: string | null;
+    aborted_transactions: string | null;
+  } | null;
+};
+
+export type QueryInterval = {
+  from: string;
+  until: string;
+  runtime: { executions: number; duration_ms: number } | null;
+  waits: { name: string; class: WaitClass | null; ms: number }[] | null;
+};
+
+export type QueryTotals = {
+  intervals: QueryInterval[];
+  incomplete: boolean;
+  latest_interval?: Pick<QueryInterval, "from" | "until">;
 };
 
 export type SignalPage = {
@@ -86,7 +133,7 @@ export type PublishedChange = Pick<
   ChangeEvent<unknown>,
   "id" | "kind" | "at" | "source" | "minor"
 > &
-  Partial<Pick<ChangeEvent<unknown>, "action" | "after" | "until">> & { title: string };
+  Partial<Pick<ChangeEvent<unknown>, "action" | "after" | "until">> & { title: string; detail?: string | null };
 
 export type FindingStatements = {
   status: DerivedCase["status"];
@@ -146,6 +193,8 @@ type PublishedPage =
   | { published_view: "workload"; data: Rankings }
   | { published_view: "advisors"; data: AdvisorPage }
   | { published_view: "signals"; data: SignalPage }
+  | { published_view: "query-totals"; data: QueryTotals }
+  | { published_view: "operations"; data: DatabaseOperations | null }
   | { published_view: "schema"; data: CatalogPage };
 
 export type ArchivePage = WarehouseWindowReport | (PublishedPage & { database_name?: string });

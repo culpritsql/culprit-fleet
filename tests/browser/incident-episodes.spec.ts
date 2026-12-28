@@ -81,7 +81,7 @@ test("eight revisions have one case, marker and timeline entry, with exact earli
   await expect(card.locator(".lead")).toHaveText("Observation 7");
   await expect(tabs.locator(".tab-badge")).toHaveText("1");
   await expect(tabs.locator(".tab-badge-danger")).toHaveCount(0);
-  await expect(page.getByText("RECOVERED", { exact: true })).toBeVisible();
+  await expect(page.locator(".situation-banner").getByText("Recovered", { exact: true })).toBeVisible();
   await expect(marker).toHaveCount(1);
   await expect(marker).toHaveAttribute("href", new RegExp("incident=" + id(8)));
 

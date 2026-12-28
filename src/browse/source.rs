@@ -440,9 +440,9 @@ mod tests {
         let retries = retries
             .replace(" | project $FIELDS", "")
             .replace("distinct $FIELDS", "distinct *");
-        let heads = include_str!("catalog.kql")
+        let heads = crate::browse::catalog::QUERY
             .split_once("let Start =")
-            .unwrap()
+            .expect("catalog heads end where the physical read starts")
             .0;
         let query = include_str!("marker_cases.kql")
             .replace("$RETRIES", &format!("let Repeated ={retries}"))

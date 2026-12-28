@@ -2,7 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import { around, resource, view } from "../../demo/estate";
 import type { IncidentIndex } from "../../src/ui/incidentIndex";
 import type { WarehouseConnectionRef } from "../../src/ui/api";
-import type { AdvisorPage, PublishedChange } from "../../src/ui/publishedPages";
+import type { AdvisorPage, PublishedChange, QueryTotals } from "../../src/ui/publishedPages";
 
 export const demo = "http://127.0.0.1:4391";
 export async function demoReference(page: Page): Promise<WarehouseConnectionRef> {
@@ -35,6 +35,7 @@ export async function projectedArchive(
   page: Page,
   options: {
     changes?: PublishedChange[];
+    totals?: QueryTotals;
     findings?: AdvisorPage["findings"];
     includeIncident?: boolean;
     incidentIndex?: (revision?: string) => Pick<IncidentIndex, "incidents" | "earlier">;
@@ -108,6 +109,16 @@ export async function projectedArchive(
           },
         },
       });
+    }
+    if (purpose === "query-totals") {
+      expect(body.request.view).toBe("query-history");
+      return route.fulfill({ json: {
+        published_view: "query-totals", data: options.totals ?? { intervals: [], incomplete: false },
+      } });
+    }
+    if (purpose === "operations") {
+      expect(body.request.view).toBe("compatible-workload");
+      return route.fulfill({ json: { published_view: "operations", data: null } });
     }
     expect(purpose).toBe("answers");
     expect(body.request.view).toBe("published-answers");

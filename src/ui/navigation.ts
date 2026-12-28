@@ -172,6 +172,18 @@ const WORKLOAD_LOOKBACK_MS = 2 * HOUR_MS;
 
 // A live anchor can extend past its read cutoff. A lookback always ends
 // at the last visible instant. Explicit ranges pass through unchanged.
+// ADX supplies seven fractional digits. Trimming trailing zeroes preserves every tick, unlike Date.parse.
+function instantKey(value: string) {
+  return value.replace(/\.(\d+)(?=Z$)/, (_, fractional: string) => {
+    const digits = fractional.replace(/0+$/, "");
+    return digits ? "." + digits : "";
+  });
+}
+
+export function rangeKey(range: ArchiveRange) {
+  return [instantKey(range.from), instantKey(range.until), instantKey(range.recorded_before)];
+}
+
 function lookback({ until, recorded_before }: ArchiveRange, duration: number): ArchiveRange {
   const end = Math.min(Date.parse(until), Date.parse(recorded_before));
   return {

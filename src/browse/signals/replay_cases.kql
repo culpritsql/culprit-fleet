@@ -30,10 +30,13 @@ $DELIVERIES
 $RECEIPTS
 let Physical = UniqueRows | project-away OmittedDetail;
 $SESSIONS
+let FirstPass = CheckDeliveries(Headers, Matching)
+| project RangeId, Retry=HasCopies;
 Cases
+| join kind=leftouter FirstPass on RangeId
 | join kind=leftouter (CheckDeliveries(Headers,Physical)) on RangeId, Kind
 | join kind=leftouter Sessions on RangeId
-| extend Passed=coalesce(Complete == ExpectedComplete and (not(Complete) or
+| extend Passed=coalesce(Retry == (RangeId in ("retry","conflict")) and Complete == ExpectedComplete and (not(Complete) or
     (ValidSessions == ExpectedValid and tolong(Activity.rows) == 1 and tolong(Activity.active) == 1
         and tolong(Activity.blocked) == ExpectedBlocked)),false)
 | summarize Total=count(), Passed=countif(Passed), Failed=make_set_if(RangeId,not(Passed))

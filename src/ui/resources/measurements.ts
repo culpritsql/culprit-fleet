@@ -1,3 +1,4 @@
+import type { QueryTotals } from "../publishedPages";
 import type { WindowTelemetry } from "../../../vendor/culprit/app/src/gen/WindowTelemetry";
 import type { ArchiveRange } from "../navigation";
 import { engineResources } from "../engineResources";
@@ -10,34 +11,55 @@ export type ResourceSeries = NonNullable<ReturnType<typeof resourceSeries>>;
 interface WaitCategory {
   category: string;
   waitMs: number;
-  signalMs: number;
-  tasks: number;
-  waitTypes: Set<string>;
+  counters?: { signalMs: number; tasks: number };
+  names: Set<string>;
 }
 
-function groupWaits(intervals: WindowTelemetry["wait_intervals"]) {
+export function groupWaits(
+  intervals: WindowTelemetry["wait_intervals"],
+  query?: QueryTotals | null,
+) {
   const groups = new Map<string, WaitCategory>();
+  function accumulate(category: string, ms: number, name: string | null | undefined) {
+    const row: WaitCategory = groups.get(category) ?? {
+      category,
+      waitMs: 0,
+      names: new Set<string>(),
+    };
+    row.waitMs += ms;
+    if (name) row.names.add(name);
+    groups.set(category, row);
+    return row;
+  }
+
   for (const interval of intervals) {
     for (const wait of interval.waits) {
-      let row = groups.get(wait.category);
-      if (!row) {
-        row = { category: wait.category, waitMs: 0, signalMs: 0, tasks: 0, waitTypes: new Set() };
-        groups.set(wait.category, row);
+      const row = accumulate(wait.category, wait.wait_ms, wait.wait_type);
+      const counters = (row.counters ??= { signalMs: 0, tasks: 0 });
+      counters.signalMs += wait.signal_wait_ms;
+      counters.tasks += wait.waiting_tasks;
+    }
+  }
+  const database = groups.size > 0;
+  if (!database && query) {
+    for (const interval of query.intervals) {
+      for (const wait of interval.waits ?? []) {
+        accumulate(wait.class ?? "unclassified", wait.ms, wait.name);
       }
-      row.waitMs += wait.wait_ms;
-      row.signalMs += wait.signal_wait_ms;
-      row.tasks += wait.waiting_tasks;
-      if (wait.wait_type) row.waitTypes.add(wait.wait_type);
     }
   }
   const categories = [...groups.values()].sort((a, b) => b.waitMs - a.waitMs);
   const totalMs = categories.reduce((total, row) => total + row.waitMs, 0);
-  return { categories, totalMs };
+  return { categories, totalMs, database };
 }
 
 export type WaitSummary = ReturnType<typeof groupWaits>;
 
-export function measurements(telemetry: WindowTelemetry | null | undefined, range: ArchiveRange) {
+export function measurements(
+  telemetry: WindowTelemetry | null | undefined,
+  range: ArchiveRange,
+  query?: QueryTotals | null,
+) {
   const samples = resourceSamples(telemetry, range);
   const charts = metrics.flatMap((metric) => {
     const series = resourceSeries(samples, metric);
@@ -47,6 +69,6 @@ export function measurements(telemetry: WindowTelemetry | null | undefined, rang
     ...engineResources(telemetry),
     hasSamples: samples.length > 0,
     charts,
-    waits: groupWaits(waitIntervals(telemetry, range)),
+    waits: groupWaits(waitIntervals(telemetry, range), query),
   };
 }

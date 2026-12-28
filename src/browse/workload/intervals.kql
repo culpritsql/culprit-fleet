@@ -1,0 +1,52 @@
+// Pick a comparable revision of each overlapping native interval. An interval
+// is indivisible. A retry or late publication must never add its counts twice.
+let QueryHistory = Published
+    | where ResourceId == SelectedResourceId and Engine == SelectedEngine and DatabaseIdentified and RangeKind == 'native-interval'
+    | where IntervalFrom < pUntil
+    | extend Observation=parse_json(SourceDescription).observation
+    | where tostring(Observation.kind) == 'query-history'
+    // A disputed range cannot supply a payload. Preserve its revision position
+    // so an unambiguous later capture can still supersede it.
+    | summarize take_any(*) by SourceId, IntervalId, RangeId, IntervalFrom, IntervalUntil, OutboxId, OwnerEpoch, CaptureSequence
+    // Both the hint and the selected revision must represent the same
+    // closed native interval. Keep failed heads in the revision ordering.
+    | extend Native=Observation.data.interval
+    | extend Bound=coalesce(MarkerTrusted and HasIntervalId and isnotempty(IntervalId) and isnotempty(SourceId) and isnotempty(ObservationId)
+        and isnotempty(OutboxId) and OwnerEpoch > 0 and CaptureSequence > 0
+        and IntervalFrom < IntervalUntil and IntervalUntil <= CollectedUntil
+        and extract_json("$.observation.data.interval.native_id",SourceDescription,typeof(string)) == IntervalId
+        and todatetime(Native.from) == IntervalFrom and todatetime(Native.until) == IntervalUntil, false);
+let Candidates = materialize(QueryHistory
+    | where IntervalUntil > pFrom
+    | project ResourceId,SourceId,IntervalId,RangeId,Bound,SourceDescription,ReferencesComplete,ObservationId,ManifestSha256,OutboxId,OwnerEpoch,CaptureSequence,IntervalFrom,IntervalUntil,CollectedUntil,Batches,DeliveredRows,Engine,
+        WaitCapture=tostring(Observation.data.waits.capture));
+
+// A prior marker is a navigation hint only. Even an incomplete overlapping
+// delivery suppresses it. Older rows never enter the physical detail reads.
+let LatestInterval = QueryHistory
+    | where toscalar(Candidates | count) == 0 and IntervalUntil <= pFrom
+    | order by OwnerEpoch desc, CaptureSequence desc, RangeId asc
+    | extend Priority=row_number()
+    | summarize Versions=count(), Positions=make_set(strcat(OwnerEpoch,'/',CaptureSequence)),
+        Queues=make_set(OutboxId,2), Starts=make_set(IntervalFrom,2), Ends=make_set(IntervalUntil,2),
+        Until=max(IntervalUntil), arg_min(Priority, Bound) by SourceId, IntervalId
+    | extend Eligible=Bound and array_length(Positions) == Versions and array_length(Queues) == 1
+        and array_length(Starts) == 1 and array_length(Ends) == 1
+    | summarize Invalid=countif(not(coalesce(Eligible,false))), Starts=make_set(todatetime(Starts[0]),2) by Until
+    | top 1 by Until desc
+    | where Invalid == 0 and array_length(Starts) == 1
+    | project RangeId='', Bucket=Until, Scan=true, Kind='latest_interval',
+        Data=tostring(bag_pack('from',todatetime(Starts[0]),'until',Until));
+
+// The pair (owner epoch, sequence) orders revisions within one outbox.
+// A shared position, mixed queue or changed boundary invalidates the interval.
+let IntervalHeads = materialize(Candidates
+    | order by OwnerEpoch desc, CaptureSequence desc, RangeId asc
+    | extend Priority=row_number()
+    | summarize Versions=count(), Positions=make_set(strcat(OwnerEpoch,'/',CaptureSequence)),
+        Queues=make_set(OutboxId,2), Starts=make_set(IntervalFrom,2), Ends=make_set(IntervalUntil,2),
+        arg_min(Priority, *) by ResourceId, SourceId, IntervalId
+    | extend Comparable=Bound and array_length(Queues) == 1 and array_length(Positions) == Versions
+        and array_length(Starts) == 1 and array_length(Ends) == 1
+    | project RangeId, SourceId, IntervalId, IntervalFrom, IntervalUntil, CollectedUntil, Comparable, WaitCapture, Engine,
+        Batches, DeliveredRows, SourceDescription, ReferencesComplete, ObservationId, ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence);

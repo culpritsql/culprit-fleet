@@ -6,6 +6,8 @@ import type { DerivedIncident } from "./archiveTypes";
 import { attribution, attributionSummary } from "./caseFacts";
 import { w } from "./i18n";
 import { putRange, spaClick, type ArchiveRange } from "./navigation";
+import { incidentTone } from "./incidentEpisodes";
+import { incidentStatus } from "./incidentStatus";
 import { ObservationTimes } from "./ObservationTimes";
 import { formatDurationMs, relativeAge, stamp } from "./shared";
 
@@ -60,20 +62,15 @@ export function CaseHeader({
   putRange(permalink.searchParams, range);
   permalink.searchParams.set("incident", entry.revision_id);
 
-  const lifecycleTone =
-    entry.lifecycle === "active"
-      ? "danger"
-      : entry.lifecycle === "resolved"
-        ? "observed"
-        : "partial";
+  const lifecycleTone = incidentTone(entry, range.from);
+  const observedStatus = incidentStatus(entry, range.from);
 
   const spanMs = Date.parse(entry.last_seen_at) - Date.parse(entry.first_seen_at);
   const spanLabel =
-    Number.isFinite(spanMs) && spanMs >= 0 ? `${formatDurationMs(spanMs)} span` : null;
+    Number.isFinite(spanMs) && spanMs > 0 ? `${formatDurationMs(spanMs)} span` : null;
 
   const refClock = range.recorded_before;
   const lastSeenRel = relativeAge(entry.last_seen_at, refClock);
-  const firstSeenRel = relativeAge(entry.first_seen_at, refClock);
 
   const targetLabel = [
     dbName ?? incident.display.database_name ?? incident.display.connection_alias ?? "Database",
@@ -86,7 +83,7 @@ export function CaseHeader({
 
   const buildSlackBrief = () => {
     return [
-      `*[${entry.lifecycle.toUpperCase()}] ${targetLabel}* — ${entry.title}`,
+      `*[${observedStatus.toUpperCase()}] ${targetLabel}* — ${entry.title}`,
       `• *Window:* ${stamp(entry.first_seen_at)} → ${stamp(entry.last_seen_at)}${spanLabel ? ` (${spanLabel})` : ""}`,
       `• *Impact:* ${incident.victim_summary}`,
       `• *Attribution* ${attributionSummary(incident.case)}`,
@@ -113,7 +110,7 @@ export function CaseHeader({
         <div className="case-badges">
           <span className={`status ${lifecycleTone}`}>
             <i />
-            {entry.lifecycle}
+            {observedStatus}
           </span>
           <span className="case-meta-pill">
             <ClipboardList size={12} />
@@ -122,11 +119,9 @@ export function CaseHeader({
           </span>
           {spanLabel && <span className="case-meta-pill">{spanLabel}</span>}
           {lastSeenRel && (
-            <span className="case-meta-pill case-rel-pill">
+            <span className="case-meta-pill case-rel-pill" title={stamp(entry.last_seen_at)}>
               <Clock3 size={11} />
-              {entry.lifecycle === "active"
-                ? w.beganAt.replace("{time}", firstSeenRel || stamp(entry.first_seen_at))
-                : w.seenAt.replace("{time}", lastSeenRel)}
+              {w.seenAt.replace("{time}", lastSeenRel)}
             </span>
           )}
         </div>

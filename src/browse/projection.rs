@@ -1,7 +1,7 @@
 //! Keep warehouse I/O on the requesting task. Move validated response
 //! buffers, and only those buffers, into the bounded presentation worker.
 use super::{
-    advisors, catalog, incidents, published,
+    advisors, catalog, history, incidents, operations, published,
     rows::{self, PublishedRows},
     signals,
     source::BrowseSource,
@@ -20,6 +20,8 @@ pub(super) enum Inputs {
     Incidents(PublishedRows),
     Signals(PublishedRows),
     Workload(PublishedRows),
+    QueryTotals(PublishedRows),
+    Operations(Vec<Vec<serde_json::Value>>),
 }
 
 impl Inputs {
@@ -56,13 +58,31 @@ impl Inputs {
             }
             Purpose::Resources | Purpose::Timeline => {
                 let slot = workers.reserve().await?;
-                let rows = rows::window(source, request, include_str!("signals.kql"), None).await?;
+                let rows = signals::read(source, request).await?;
                 Some((slot, Self::Signals(rows)))
+            }
+            Purpose::Operations => {
+                let slot = workers.reserve().await?;
+                let rows = super::snapshots::read(source, request, operations::QUERY).await?;
+                Some((slot, Self::Operations(rows)))
+            }
+            Purpose::QueryTotals => {
+                let slot = workers.reserve().await?;
+                let rows = rows::window(source, request, history::QUERY, None).await?;
+                Some((slot, Self::QueryTotals(rows)))
             }
             Purpose::Workload => {
                 let slot = workers.reserve().await?;
-                let rows =
-                    rows::window(source, request, include_str!("workload.kql"), None).await?;
+                let rows = rows::window(
+                    source,
+                    request,
+                    concat!(
+                        include_str!("workload/intervals.kql"),
+                        include_str!("workload.kql")
+                    ),
+                    None,
+                )
+                .await?;
                 Some((slot, Self::Workload(rows)))
             }
             Purpose::Answers | Purpose::Incident | Purpose::Coverage => None,
@@ -100,6 +120,16 @@ impl Inputs {
                 report
                     .map(|data| published("signals", data, name))
                     .transpose()
+            }
+            Self::Operations(rows) => {
+                let report = operations::project(&rows, request, cancel)?;
+                check_active(cancel)?;
+                published("operations", report, name).map(Some)
+            }
+            Self::QueryTotals(rows) => {
+                let totals = history::project(rows, request, cancel)?;
+                check_active(cancel)?;
+                published("query-totals", totals, name).map(Some)
             }
             Self::Workload(rows) => {
                 let report =

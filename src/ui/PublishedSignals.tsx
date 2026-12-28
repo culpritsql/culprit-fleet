@@ -81,7 +81,7 @@ export function PublicationCoverage({ signals }: { signals: SignalPage }) {
                 <td>
                   {row.source}
                   {row.family === "wait-counters" && signals.wait_reset_unknown && (
-                    <small className="coverage-reason">{w.waitResetUnknown}</small>
+                    <small className="coverage-reason">{w.waitCounterReset}</small>
                   )}
                   {row.family === "retained-events" && !row.complete && (
                     <small className="coverage-reason">{w.eventRetention}</small>

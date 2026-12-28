@@ -12,9 +12,10 @@ let Heads = materialize(Published
         and ExpectedFindings >= 0 and ExpectedChanges >= 0
         and DeliveredRows == ExpectedFindings + ExpectedChanges + tolong(Observation.data.counts.incidents),
         InputGap=not(coalesce(tobool(Observation.data.input_read_complete),false)),
+        UnsavedChanges=coalesce(tolong(Observation.data.left_out.changes),0) > 0,
         UnsavedFindings=coalesce(array_length(bag_keys(Observation.data.left_out.findings)),0) > 0
     | summarize Interpretations=count(), InWindow=countif(Observed), DisputedCopies=countif(not(MarkerTrusted)),
-        take_any(RangeId, AnalysisId, CollectedUntil, Trusted, InputGap, UnsavedFindings,
+        take_any(RangeId, AnalysisId, CollectedUntil, Trusted, InputGap, UnsavedFindings, UnsavedChanges,
         ReferencesComplete, Batches, ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence,
         ExpectedFindings, ExpectedChanges, HasFindings, HasChanges) by JudgedSourceId, JudgedReadUntil, RecordedAt
     | summarize arg_max(RecordedAt, *) by JudgedSourceId, JudgedReadUntil
@@ -34,7 +35,7 @@ let Heads = materialize(Published
         TableName=iff(Kind == "finding","CulpritFindingsV1","CulpritChangesV1"),
         StreamName=iff(Kind == "finding","derived-findings","derived-changes"),
         Binding=tostring(pack_array(SelectedEngine,pDatabase,AnalysisId,JudgedReadUntil,RecordedAt)),
-        Limited=InputGap or (Kind == "finding" and UnsavedFindings),
+        Limited=InputGap or iff(Kind == "finding", UnsavedFindings, UnsavedChanges),
         Valid=coalesce(Trusted and Evaluated and Interpretations == 1,false));
 // Apply publication membership to the selected ranges only. The physical
 // DISTINCT precedes projection so two copies differing only in a detail or

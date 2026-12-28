@@ -138,7 +138,9 @@ test("a stale sample cannot move projected triage behind the active episode cuto
   expect(href.searchParams.get("around")).toBe(earlier);
   await link.click();
   await expect(page.locator("article.case")).toBeVisible();
-  await expect(page.locator(".situation-banner")).toHaveClass(/situation-ongoing/);
+  await expect(page.locator(".situation-banner")).toHaveClass(/situation-stale/);
+  await expect(page.locator("article.case")).toContainText("Open before this window");
+  await expect(page.locator("article.case")).toContainText("Last seen");
   expect(state.reads).toEqual([now]);
 });
 

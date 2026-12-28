@@ -17,6 +17,7 @@ import {
   archiveUrl,
   investigationUrl,
   parseRoute,
+  rangeKey,
   regionsUrl,
   spaClick,
   useLocationHref,
@@ -207,7 +208,7 @@ export function Workspace({
             archiveKey(connection),
             resource,
             around,
-            clock.preset ?? selectedRange,
+            clock.preset ?? (selectedRange && rangeKey(selectedRange)),
             // At a fixed cutoff only the case changes. Keep the other panels and their reads.
             selectedRange ? null : params.get("incident"),
           ])}

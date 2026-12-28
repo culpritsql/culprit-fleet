@@ -4,6 +4,10 @@ import type { IncidentReadReport, WindowOriginal } from "./archiveTypes";
 import { Database } from "lucide-react";
 import { useTablePage } from "./TablePage";
 import type { useWindowPage, InvestigationScope } from "./investigationReads";
+import { QueryStoreCoverage } from "./QueryStoreCoverage";
+import type { QueryTotals } from "./publishedPages";
+import { DatabaseGauges } from "./resources/DatabaseGauges";
+import type { DatabaseReads } from "./databaseReads";
 import { ResourcesView } from "./ResourcesView";
 import { StateMessage, stamp } from "./shared";
 import { RankedWorkload, Workload } from "./Workload";
@@ -79,8 +83,12 @@ export function Coverage({
                         )}
                       </div>
                     </td>
-                    <td>{row.native_clock.kind === "unknown" ? "—" : stamp(row.native_clock.from)}</td>
-                    <td>{row.native_clock.kind === "unknown" ? "—" : stamp(row.native_clock.until)}</td>
+                    <td>
+                      {row.native_clock.kind === "unknown" ? "—" : stamp(row.native_clock.from)}
+                    </td>
+                    <td>
+                      {row.native_clock.kind === "unknown" ? "—" : stamp(row.native_clock.until)}
+                    </td>
                     <td>
                       <code className="sha-pill">{row.original.manifest_sha256.slice(0, 10)}</code>
                     </td>
@@ -104,19 +112,18 @@ export function Coverage({
   );
 }
 
-export function WindowData({
-  connection,
-  resource,
-  windows,
-  report,
-  view,
-  result,
-}: InvestigationScope & {
+type WindowProps = InvestigationScope & {
   report: Pick<IncidentReadReport, "from" | "until" | "recorded_before">;
   view: "workload" | "resources";
   result: ReturnType<typeof useWindowPage>;
-}) {
-  if (result.status !== "ready")
+  totals: QueryTotals | null;
+  gauges: DatabaseReads["gauges"];
+};
+
+export function WindowData(props: WindowProps) {
+  const { connection, resource, report, view, result } = props;
+  if (view === "resources") return <ResourceWindow {...props} />;
+  if (result.status !== "ready") {
     return (
       <StateMessage
         view={view}
@@ -124,62 +131,100 @@ export function WindowData({
         error={result.status === "error" ? result.message : undefined}
       />
     );
+  }
   const data = result.value;
+  const scope = { connection, resource };
   if ("published_view" in data) {
-    if (data.published_view === "workload" && view === "workload") {
-      return <RankedWorkload rankings={data.data} scope={{ connection, resource }} range={report} />;
-    }
-    if (data.published_view !== "signals" || view !== "resources")
-      return <StateMessage error={w.error} />;
-    const signals = data.data;
-    const activity = signals.coverage.filter((row) => row.family === "activity");
-    const summary = {
-      telemetry: signals.telemetry,
-      discovery_complete: activity.length ? activity.every((row) => row.complete) : !signals.partial,
-    };
+    return data.published_view === "workload" ? (
+      <RankedWorkload rankings={data.data} scope={scope} range={report} />
+    ) : (
+      <StateMessage error={w.error} />
+    );
+  }
+  return (
+    <>
+      <Workload
+        workload={data.workload}
+        partial={!data.discovery_complete}
+        range={report}
+        scope={scope}
+      />
+      <WindowNotes data={data} includeWorkload />
+    </>
+  );
+}
+
+function ResourceWindow({
+  connection,
+  resource,
+  windows,
+  report,
+  result,
+  totals,
+  gauges,
+}: WindowProps) {
+  const scope = { connection, resource };
+  const page = result.status === "ready" ? result.value : undefined;
+  if (page && !("published_view" in page)) {
     return (
-      <>
+      <div className="resources-stack">
         <ResourcesView
-          scope={{ connection, resource }}
-          data={summary}
+          scope={scope}
+          data={page}
           range={report}
-          showEmpty={!signals.deadlocks.length && !signals.partial}
+          showEmpty={page.discovery_complete}
         />
-        <SignalSummary signals={signals} />
+        <WindowNotes data={page} />
+      </div>
+    );
+  }
+  const signals = page?.published_view === "signals" ? page.data : undefined;
+  const noGauges = !gauges || (gauges.status === "ready" && "published_view" in gauges.value &&
+    gauges.value.published_view === "operations" && !gauges.value.data);
+  const activity = signals?.coverage.filter((row) => row.family === "activity") ?? [];
+  const summary = {
+    telemetry: signals?.telemetry,
+    discovery_complete: activity.length
+      ? activity.every((row) => row.complete)
+      : !!signals && !signals.partial,
+  };
+  return (
+    <div className="resources-stack">
+      <ResourcesView
+        scope={scope}
+        data={summary}
+        totals={totals}
+        range={report}
+        showEmpty={!!signals && !signals.deadlocks.length && !signals.partial && noGauges}
+      />
+      {totals && <QueryStoreCoverage totals={totals} range={report} />}
+      {!signals &&
+        (result.status === "ready" ? (
+          <StateMessage error={w.error} />
+        ) : (
+          <StateMessage
+            view="resources"
+            retry={result.retry}
+            error={result.status === "error" ? result.message : undefined}
+          />
+        ))}
+      {signals && <SignalSummary signals={signals} />}
+      {gauges && <DatabaseGauges read={gauges} />}
+      {signals && (
         <VerifiedDetails windows={windows} range={report} view="resources">
           {(verified) => (
-            <>
+            <div className="resources-stack">
               <ResourcesView
-                scope={{ connection, resource }}
+                scope={scope}
                 data={verified}
                 range={report}
                 showEmpty={verified.discovery_complete}
               />
               <WindowNotes data={verified} />
-            </>
+            </div>
           )}
         </VerifiedDetails>
-      </>
-    );
-  }
-  return (
-    <>
-      {view === "workload" ? (
-        <Workload
-          workload={data.workload}
-          partial={!data.discovery_complete}
-          range={report}
-          scope={{ connection, resource }}
-        />
-      ) : (
-        <ResourcesView
-          scope={{ connection, resource }}
-          data={data}
-          range={report}
-          showEmpty={data.discovery_complete}
-        />
       )}
-      <WindowNotes data={data} includeWorkload={view === "workload"} />
-    </>
+    </div>
   );
 }

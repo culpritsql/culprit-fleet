@@ -12,6 +12,8 @@ import {
   sampleArtifacts,
   sampleWindow,
 } from "./demoDataset";
+import { project, type DemoPurpose } from "./demo/project";
+import { overview, type OverviewRequest } from "./demo/directory";
 import { getLiveTick } from "./livePulse";
 import { fleetRequest } from "./fleetRequest";
 import { archiveUrl, investigationUrl, regionsUrl } from "./navigation";
@@ -75,8 +77,12 @@ function cloneJson<T>(value: unknown): T {
 
 function evolveFleetReport(rep: WarehouseFleetReport, tick: number): WarehouseFleetReport {
   if (tick <= 0) return rep;
-  const copy = structuredClone(rep);
-  copy.rows = copy.rows.map((row, idx) => {
+  return { ...rep, rows: evolveRows(rep.rows, tick) };
+}
+
+function evolveRows(rows: WarehouseFleetReport["rows"], tick: number) {
+  if (tick <= 0) return rows;
+  return structuredClone(rows).map((row, idx) => {
     if (!row.telemetry || row.freshness === "stale") return row;
     const phase = tick * 0.85 + idx * 1.3;
     const deltaCpu = Math.round(Math.sin(phase) * 4 + Math.cos(phase * 0.6) * 2);
@@ -96,7 +102,6 @@ function evolveFleetReport(rep: WarehouseFleetReport, tick: number): WarehouseFl
     }
     return row;
   });
-  return copy;
 }
 
 function evolveWindowReport(rep: WarehouseWindowReport, tick: number): WarehouseWindowReport {
@@ -263,7 +268,7 @@ export async function demoRequest<T>(method: string, path: string, body?: unknow
     return cloneJson<T>(
       archives.map(({ name, revision }) => ({
         reference: { name, revision },
-        projected: false,
+        projected: true,
       })),
     );
   }
@@ -295,6 +300,8 @@ export async function demoRequest<T>(method: string, path: string, body?: unknow
     connection?: { name: string; revision: string };
     resource?: { namespace_id: string; database: string };
     request?: unknown;
+    purpose?: DemoPurpose;
+    incident_revision?: string;
   };
   const archive = archives.find(
     (a) => a.name === envelope?.connection?.name && a.revision === envelope?.connection?.revision,
@@ -306,11 +313,17 @@ export async function demoRequest<T>(method: string, path: string, body?: unknow
       return cloneJson<T>(
         evolveFleetReport(fleet(archive, envelope.request as WarehouseFleetRequest), tick),
       );
+    case "/api/archive/overview":
+      return cloneJson<T>(overview(envelope.request as OverviewRequest, evolveRows(archive.rows, tick)));
     case "/api/archive/incident":
       return cloneJson<T>(incidentForResource(archive, envelope.resource?.database ?? ""));
     case "/api/archive/window":
       return cloneJson<T>(
-        evolveWindowReport(sampleWindow(archive, envelope.request as WarehouseWindowQuery), tick),
+        project(
+          evolveWindowReport(sampleWindow(archive, envelope.request as WarehouseWindowQuery), tick),
+          envelope.purpose,
+          envelope.incident_revision,
+        ),
       );
     case "/api/archive/artifacts":
     case "/api/archive/export": {

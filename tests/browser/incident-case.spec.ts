@@ -81,7 +81,7 @@ test("a Live permalink and brief freeze the displayed incident and its publicati
     .poll(() => archive.reads.slice(before))
     .toEqual(
       expect.arrayContaining(
-        ["incident", "answers", "timeline"].map((purpose) => ({ purpose, ...bounds })),
+        ["incident", "answers", "timeline", "query-totals"].map((purpose) => ({ purpose, ...bounds })),
       ),
     );
 });
@@ -167,8 +167,8 @@ test("statement proof keeps its source row and a similar query cannot borrow its
   await page.route("**/api/archive/{incident,window}", async (route) => {
     const response = await route.fetch();
     const json = await response.json();
-    const report = json.report ?? json.incidents;
-    for (const incident of report.incidents) confirmOwner(incident);
+    const report = json.published_view === "incidents" ? json.data : json.report ?? json.incidents;
+    for (const incident of report?.incidents ?? []) confirmOwner(incident);
     await route.fulfill({ response, json });
   });
   const panel = await openCheckout(page);

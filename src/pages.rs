@@ -28,6 +28,8 @@ pub(crate) enum Purpose {
     Resources,
     Coverage,
     Workload,
+    QueryTotals,
+    Operations,
     Schema,
     Answers,
 }
@@ -53,7 +55,7 @@ impl Window {
         }
         if let Some(purpose) = page.purpose {
             let expected = match purpose {
-                Purpose::Workload => WarehouseWindowView::QueryHistory,
+                Purpose::Workload | Purpose::QueryTotals => WarehouseWindowView::QueryHistory,
                 Purpose::Answers | Purpose::IncidentIndex => WarehouseWindowView::PublishedAnswers,
                 _ => WarehouseWindowView::CompatibleWorkload,
             };

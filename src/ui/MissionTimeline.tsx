@@ -12,9 +12,10 @@ import { rangeUrl, spaClick } from "./navigation";
 import { AxisTimes } from "./SessionActivity";
 import { resourcePercent } from "./resourceMeasurements";
 import { telemetryLanes, type Lanes, type Bucket } from "./timelineMeasurements";
+import { QueryStoreCoverage } from "./QueryStoreCoverage";
 import { TimelineReadout } from "./TimelineReadout";
 import { useTimelineCursor } from "./useTimelineCursor";
-import { quantity, shortTime, stamp } from "./shared";
+import { formatDurationMs, quantity, shortTime, stamp } from "./shared";
 import { w } from "./i18n";
 import "./mission-timeline.css";
 
@@ -97,11 +98,13 @@ function CumulativeTime({
   buckets,
   range,
   title,
+  queryStore,
   cursor,
 }: {
   buckets: Bucket[];
   range: Period;
   title: string;
+  queryStore: boolean;
   cursor: ReactNode;
 }) {
   if (!buckets.length) return null;
@@ -113,7 +116,9 @@ function CumulativeTime({
           <Activity size={13} />
           {title}
         </span>
-        <small>0 – {quantity(peak)} ms</small>
+        <small title={(queryStore ? "Query Store · " : "") + quantity(peak) + " ms"}>
+          {w.activityPeak} {peak < 1 ? quantity(peak) + " ms" : formatDurationMs(peak)}
+        </small>
       </div>
       <div className="corr-track corr-track-bars">
         {buckets.map((bucket, index) => (
@@ -146,8 +151,8 @@ export function MissionTimeline(props: TimelineProps) {
   );
   const span = duration(bounds);
   const lanes = useMemo(
-    () => telemetryLanes(windowReport, range),
-    [windowReport, range.from, range.until],
+    () => telemetryLanes(windowReport, range, props.totals),
+    [windowReport, range.from, range.until, props.totals],
   );
   const events = useMemo(
     () => timelineEvents(props, bounds),
@@ -170,7 +175,9 @@ export function MissionTimeline(props: TimelineProps) {
       recorded_before: range.recorded_before,
     });
   const { hover, brush, reset, inspect, pinned, handlers } = useTimelineCursor(range, zoom);
-  if (!Number.isFinite(span) || span <= 0 || !hasData) return null;
+  if (!Number.isFinite(span) || span <= 0) return null;
+  const coverage = props.totals && <QueryStoreCoverage totals={props.totals} range={range} summarize />;
+  if (!hasData) return coverage ?? null;
   const cursor = (
     <>
       {GRID.map((ratio) => (
@@ -227,12 +234,14 @@ export function MissionTimeline(props: TimelineProps) {
         <div className="corr-body" {...handlers}>
           <CumulativeTime
             buckets={lanes.waits}
+            queryStore={lanes.queryWaits}
             title={w.timelineWait}
             range={bounds}
             cursor={cursor}
           />
           <CumulativeTime
             buckets={lanes.execution}
+            queryStore={lanes.queryExecution}
             title={w.timelineExecution}
             range={bounds}
             cursor={cursor}
@@ -290,6 +299,7 @@ export function MissionTimeline(props: TimelineProps) {
           )}
         </div>
       )}
+      {!collapsed && coverage}
     </section>
   );
 }

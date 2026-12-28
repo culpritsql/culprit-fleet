@@ -95,19 +95,27 @@ export function useDatabaseReads(selection: Selection) {
   const detail = useWindowPage(purpose ? windows : undefined, range, purpose ?? section);
   const needPublications = section === "incident" || (section === "timeline" && projected);
   const publications = useWindowPage(needPublications ? windows : undefined, range, "answers");
+  const needsGauges = projected && section === "resources";
+  const gauges = useWindowPage(needsGauges ? windows : undefined, range, "operations");
+  const needsTotals = projected && (overview || section === "resources") && purpose !== "verified";
+  const history = useWindowPage(needsTotals ? windows : undefined, range, "query-totals");
+  const totals = history.status === "ready" && "published_view" in history.value &&
+    history.value.published_view === "query-totals" ? history.value.data : null;
   const page = detail.status === "ready" ? detail.value : null;
   const report = verifiedPage(page);
   const signals = signalsFor(page);
-  const history = report && {
+  const verifiedHistory = report && {
     report: report.incidents,
     analysis_limitations: report.incident_limitations,
   };
-  const view = section === "timeline" ? (history ?? incident) : (incident ?? history);
+  const view = section === "timeline" ? (verifiedHistory ?? incident) : (incident ?? verifiedHistory);
   const needsIndex = exact || (!projected && !bounds);
   const required: Load<unknown>[] = [];
   if (needsIndex) required.push(lookup);
   if (purpose) required.push(detail);
   if (needPublications) required.push(publications);
+  if (needsTotals) required.push(history);
+  if (needsGauges) required.push(gauges);
   const screen = section === "schema" ? schemaView : section;
   const owner = useMemo(
     () => ({ investigation: windows.owner, screen, revisionId }),
@@ -119,6 +127,9 @@ export function useDatabaseReads(selection: Selection) {
     view,
     report,
     signals,
+    totals,
+    history: needsTotals ? history : null,
+    gauges: needsGauges ? gauges : null,
     publications,
     lookup,
     detail,

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { around, resource } from "../../demo/estate";
+import { around, resource, rows, workload } from "../../demo/estate";
+import { demoPlans, readDemoPlans } from "../../src/ui/demo/planDefinitions";
 import type { WarehouseWindowReport } from "../../vendor/culprit/app/src/gen/WarehouseWindowReport";
 
 const demo = "http://127.0.0.1:4391";
@@ -221,12 +222,27 @@ test("record inventory persists through text chunks and full recovery stays scop
 });
 
 test("showing a plan already present in inventory makes no additional request", async ({ page }) => {
+  // Model an archive that supplied the entire plan with its inventory.
+  // An operational revision or an activity sample is not a plan definition.
+  const archive = demoPlans(rows.find((row) => row.selector.database === resource.database)!, workload);
+  const reference = archive.references["9"];
+  await page.route("**/api/archive/incident", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.report.incidents[0].case.participants.entries[0].evidence.push(reference);
+    await route.fulfill({ response, json });
+  });
   let reads = 0;
-  page.on("request", (request) => {
-    if (request.url().endsWith("/api/archive/artifacts")) reads++;
+  await page.route("**/api/archive/artifacts", async (route) => {
+    const { request } = route.request().postDataJSON();
+    reads++;
+    expect(request.text.kind).toBe("inventory");
+    expect(request.references).toEqual([reference]);
+    const { records } = readDemoPlans({ ...request, text: { kind: "complete" } }, archive);
+    await route.fulfill({ json: { query: request, records, qualifications: [], gaps: [] } });
   });
   await open(page, "incident");
-  await page.locator("button.evidence-button").first().click();
+  await page.getByRole("button", { name: /plan-definitions/ }).click();
   const records = page.locator(".evidence-records");
   await expect(records.getByText("Read captured text")).toBeVisible();
   await expect(records.locator("pre").filter({ hasText: /ShowPlanXML/ })).toHaveCount(0);

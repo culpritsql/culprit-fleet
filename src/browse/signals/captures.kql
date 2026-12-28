@@ -1,0 +1,54 @@
+// A known SQL Server route remains a supported, bounded read even when no
+// capture overlaps the window. An unsupported engine uses its native reader.
+let Route = print Kind="engine", Data=SelectedEngine;
+let Streams = datatable(Family:string, Kind:string, TableName:string, StreamName:string) [
+    "activity", "activity", "CulpritActivityV1", "activity-observations",
+    "retained-samples", "sample", "CulpritResourceSamplesV2", "resource-samples",
+    "retained-events", "deadlock", "CulpritDeadlocksV1", "deadlock-events",
+    "wait-counters", "wait", "CulpritWaitCountersV1", "wait-counter-samples"
+];
+let Captures = materialize(Published
+    | where SelectedEngine == "mssql" and isnotempty(SelectedResourceId)
+    | where Engine == SelectedEngine and ResourceId == SelectedResourceId and CollectedUntil >= pFrom
+    | where RangeKind in ("current", "time-window")
+    | extend StartAt=coalesce(IntervalFrom,ObservedFrom,ObservedAt,CollectedFrom),
+             EndAt=coalesce(IntervalUntil,ObservedUntil,ObservedAt,CollectedUntil)
+    | where StartAt < pUntil and (EndAt > pFrom or StartAt >= pFrom)
+    | extend Observation=parse_json(SourceDescription).observation
+    | extend Family=iff(Dataset == "mssql.wait-counters","wait-counters",tostring(Observation.kind)), D=Observation.data
+    | join kind=inner Streams on Family
+    | extend H=iff(Kind == "wait",D.sources[0],D.coverage)
+    // StateSourceCoverage::observed distinguishes a measured empty set
+    // from a collected positive result. Both need an uninterrupted read.
+    | extend SnapshotOk=DeliveredRows >= 0 and tostring(H.state) == iff(DeliveredRows == 0,"empty","collected")
+                  and tobool(H.complete_scope)
+                  and isempty(H.error_code) and isempty(H.stopped) and tolong(H.records) == DeliveredRows,
+             WindowOk=todatetime(D.from) == IntervalFrom and todatetime(D.until) == IntervalUntil
+                  and IntervalUntil <= todatetime(D.observed_at) and todatetime(D.observed_at) <= CollectedUntil,
+             PointOk=todatetime(D.observed_from) == ObservedFrom and todatetime(D.observed_until) == ObservedUntil
+                  and ObservedUntil <= CollectedUntil
+    | extend ReadOk=MarkerTrusted and DatabaseIdentified and case(
+            Kind == "activity", SnapshotOk and PointOk and ObservedAt == todatetime(D.at)
+                 and tolong(D.observations) == DeliveredRows and tolong(D.native_rows) == DeliveredRows,
+            Kind == "wait", SnapshotOk and PointOk and array_length(D.sources) == 1 and tolong(D.records) == DeliveredRows,
+            Kind == "sample", WindowOk and tolong(D.expected_samples) == DeliveredRows
+                 and todatetime(D.available_from) <= IntervalFrom and todatetime(D.available_until) >= IntervalUntil,
+            WindowOk and isempty(D.unavailable_error) and isempty(D.read_until)),
+         Retained=Kind != "deadlock" or (tobool(D.history_complete) and todatetime(D.retained_from) <= IntervalFrom)
+    | project Kind, RangeId, MarkerTrusted, TableName, StreamName, Expected=DeliveredRows, Batches, ReferencesComplete, CollectedUntil,
+        ManifestSha256, OutboxId, OwnerEpoch, CaptureSequence,
+        Binding=tostring(pack_array(ResourceId,SourceId,Engine,ObservationId,Dataset,IntervalFrom,IntervalUntil,ObservedFrom,ObservedUntil,ObservedAt)),
+        Family, Dataset, SourceName, StartAt, EndAt, ReadOk, Retained,
+        Origin=bag_pack("capture",bag_pack("observation_id",ObservationId,"revision",bag_pack("outbox_id",OutboxId,
+            "owner_epoch",tostring(OwnerEpoch),"sequence",tostring(CaptureSequence))),
+            "manifest_sha256",ManifestSha256,"source_scope_id",SourceId)
+    // Keep an incomplete boundary for disputed reads, never their measurements.
+    | summarize take_any(*) by RangeId, Kind);
+let Start = toscalar(Captures | summarize min(CollectedUntil));
+let Matching = union
+    (CulpritActivityV1 | extend Kind="activity"),
+    (CulpritResourceSamplesV2 | extend Kind="sample"),
+    (CulpritWaitCountersV1 | extend Kind="wait"),
+    (CulpritDeadlocksV1 | extend Kind="deadlock")
+    | where ContractId == pContract and ResourceId == SelectedResourceId and CollectedUntil between (Start .. pAsOf)
+    | where RangeId in (Captures | where MarkerTrusted | project RangeId);

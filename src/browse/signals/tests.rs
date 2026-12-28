@@ -82,7 +82,7 @@ fn snapshot_coverage_rehearsal_uses_the_production_projection() {
         .split_once("let CheckDeliveries =")
         .unwrap()
         .1;
-    let captures = include_str!("../signals.kql")
+    let captures = include_str!("captures.kql")
         .split_once("let Start =")
         .unwrap()
         .0;
@@ -101,13 +101,7 @@ fn snapshot_coverage_rehearsal_uses_the_production_projection() {
 #[test]
 fn signal_replay_rehearsal_uses_the_production_receipts_and_sessions() {
     let source = include_str!("../signals.kql");
-    let receipts = source
-        .split_once("let Retried =")
-        .unwrap()
-        .1
-        .split_once("let Physical =")
-        .unwrap()
-        .0;
+    let receipts = include_str!("replay.kql");
     let sessions = source
         .split_once("let Sessions =")
         .unwrap()
@@ -121,7 +115,7 @@ fn signal_replay_rehearsal_uses_the_production_receipts_and_sessions() {
         .1;
     let query = include_str!("replay_cases.kql")
         .replace("$DELIVERIES", &format!("let CheckDeliveries ={deliveries}"))
-        .replace("$RECEIPTS", &format!("let Retried ={receipts}"))
+        .replace("$RECEIPTS", receipts)
         .replace("$SESSIONS", &format!("let Sessions ={sessions}"));
     assert!(!query.contains('$'));
     assert!(!query.contains("CulpritActivityV1"));
@@ -280,10 +274,10 @@ fn a_repeated_graph_cannot_restore_an_ambiguous_event() {
 fn resource(id: &str, cpu: f64) -> [Row; 2] {
     [
         (
-            "sample",
-            json!({"id":id,"at":MIDDLE,"data_io_accounting":"data-files","replica_id":null,"replica_role":null,
+            "samples",
+            json!({"id":id,"points":[{"at":MIDDLE,"values":[cpu]}],"data_io_accounting":"data-files","replica_id":null,"replica_role":null,
         "metrics":[{"key":"cpu","scope":"database","unit":"percent","limit_basis":"database-limit",
-            "statistic":"mean","describes_subject":true,"value":cpu}]}),
+            "statistic":"mean","describes_subject":true}]}),
         ),
         ("capture", capture(id, "retained-samples", 1)),
     ]
@@ -336,7 +330,7 @@ fn withholding_never_weakens_receipt_validation_or_merges_distinct_resource_grou
 
     let first = resource("first", 1.);
     let mut later = resource("later", 2.);
-    later[0].1["at"] = json!(LAST);
+    later[0].1["points"][0]["at"] = json!(LAST);
     later[1].1["original"] = first[1].1["original"].clone();
     later[1].1["original"]["manifest_sha256"] = json!(digest(b"other-manifest"));
     let groups = page([first, later].concat()).telemetry.resources;
@@ -344,4 +338,24 @@ fn withholding_never_weakens_receipt_validation_or_merges_distinct_resource_grou
     assert_eq!(groups[0].original, groups[1].original);
     assert_eq!(groups[0].samples[0].cpu_pct, Some(1.));
     assert_eq!(groups[1].samples[0].cpu_pct, Some(2.));
+}
+
+#[test]
+fn shared_metric_layouts_preserve_nulls_and_zero_and_reject_misalignment() {
+    let mut group = resource("same-shape", 0.);
+    group[0].1["points"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"at":LAST,"values":[null]}));
+    group[1].1["rows"] = json!(2);
+    let response = page(group.to_vec());
+    let samples = &response.telemetry.resources[0].samples;
+    assert_eq!(samples[0].cpu_pct, Some(0.));
+    assert_eq!(samples[1].cpu_pct, None);
+    assert!(samples.iter().all(|sample| sample.measurement.is_none()));
+    for invalid_values in [json!([]), json!([0, 5]), json!([-1])] {
+        group[0].1["points"][1]["values"] = invalid_values;
+        let rows = vec![engine("mssql"), ("samples".into(), group[0].1.to_string())];
+        assert!(project(rows, &request()).is_err());
+    }
 }

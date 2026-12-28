@@ -5,7 +5,7 @@ import { projectedArchive, type Read } from "./projectedArchive";
 const start = "2026-10-11T12:45:00.000Z";
 const later = "2026-10-11T13:15:00.000Z";
 const sections = ["Triage", "Workload", "Resources & waits", "Schema & advisors", "Timeline & coverage"];
-const purposes = ["answers", "incident", "timeline"];
+const purposes = ["answers", "incident", "timeline", "query-totals"];
 
 function requestsUntil(until: string, minutes: number): Read[] {
   const from = new Date(Date.parse(until) - minutes * 60_000).toISOString();
@@ -29,7 +29,7 @@ test("Triage starts cases, changes and signals together and reuses their exact c
     await expect(tabs).toHaveText(sections);
     await expect(page.locator(".advisor-panel")).toBeVisible();
     await expect(page.locator(".crumb-db")).toContainText("Checkout");
-    expect(archive.reads).toHaveLength(3);
+    expect(archive.reads).toHaveLength(purposes.length);
     expect(archive.reads).toEqual(expect.arrayContaining(requestsUntil(start, 15)));
     await expect(panels).toHaveCount(0);
   } finally {
@@ -42,7 +42,7 @@ test("Triage starts cases, changes and signals together and reuses their exact c
   await expect(page.locator(".timeline-coverage-stack")).toBeVisible();
   await tabs.getByText("Triage").click();
   await expect(panels).toBeVisible();
-  expect(archive.reads).toHaveLength(3);
+  expect(archive.reads.map(read => read.purpose).sort()).toEqual([...purposes, "operations"].sort());
 });
 
 test("Last 15m moves on refresh and reload, a fixed investigation stays pinned", async ({ page }) => {
@@ -56,9 +56,9 @@ test("Last 15m moves on refresh and reload, a fixed investigation stays pinned",
   await page.locator(".range-refresh").click();
   await expect(page.locator(".triage-overview time")).toHaveAttribute("datetime", later);
   await expect
-    .poll(() => archive.reads.slice(3))
+    .poll(() => archive.reads.slice(purposes.length))
     .toEqual(expect.arrayContaining(requestsUntil(later, 15)));
-  expect(archive.reads).toHaveLength(6);
+  expect(archive.reads).toHaveLength(2 * purposes.length);
   await page.clock.setFixedTime(new Date("2026-10-11T14:00:00Z"));
   await page.reload();
   await expect(page.locator(".triage-overview time")).toHaveAttribute(
@@ -66,13 +66,13 @@ test("Last 15m moves on refresh and reload, a fixed investigation stays pinned",
     "2026-10-11T14:00:00.000Z",
   );
   await expect
-    .poll(() => archive.reads.slice(6))
+    .poll(() => archive.reads.slice(2 * purposes.length))
     .toEqual(expect.arrayContaining(requestsUntil("2026-10-11T14:00:00.000Z", 15)));
   await clock.click();
   await page.getByRole("button", { name: "Last 24h" }).click();
   await expect(clock).toHaveText("Last 24h");
   await expect
-    .poll(() => archive.reads.slice(9))
+    .poll(() => archive.reads.slice(3 * purposes.length))
     .toEqual(expect.arrayContaining(requestsUntil("2026-10-11T14:00:00.000Z", 1440)));
   const { from, until, asof } = requestsUntil(start, 60)[0];
   await archive.open("incident", { from, until, asof });
@@ -80,9 +80,9 @@ test("Last 15m moves on refresh and reload, a fixed investigation stays pinned",
   await page.clock.setFixedTime(new Date("2026-10-11T15:00:00Z"));
   await page.locator(".range-refresh").click();
   await expect
-    .poll(() => archive.reads.slice(15))
+    .poll(() => archive.reads.slice(5 * purposes.length))
     .toEqual(expect.arrayContaining(requestsUntil(start, 60)));
-  expect(archive.reads).toHaveLength(18);
+  expect(archive.reads).toHaveLength(6 * purposes.length);
 });
 
 test("Live changes all timeline layers together, including the zoom cutoff", async ({ page }) => {
@@ -130,7 +130,7 @@ test("Live changes all timeline layers together, including the zoom cutoff", asy
     await page.locator(".live-pill").click();
     await (await completed).finished();
     await expect
-      .poll(() => archive.reads.slice(3))
+      .poll(() => archive.reads.slice(purposes.length))
       .toEqual(expect.arrayContaining(requestsUntil(later, 15)));
     await expect(stamp).toHaveAttribute("datetime", start);
     expect(await zoomCutoff()).toBe(start);
@@ -144,7 +144,7 @@ test("Live changes all timeline layers together, including the zoom cutoff", asy
   await expect(firstMarker).toHaveCount(0);
   expect(await zoomCutoff()).toBe(later);
   await page.locator(".live-pill").click();
-  expect(archive.reads).toHaveLength(6);
+  expect(archive.reads).toHaveLength(2 * purposes.length);
 });
 
 test("ranges over a day load the full incident index instead of a signals-only timeline", async ({

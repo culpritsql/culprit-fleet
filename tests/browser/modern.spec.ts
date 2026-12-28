@@ -9,7 +9,7 @@ test("multi-theme switcher, clean routing, scroll stability, telemetry, schema/o
   // The regional summary uses the published archive totals and the demo clock.
   await expect(page.getByRole("heading", { name: "Fleet triage" })).toBeVisible();
   const totals = page.locator(".region-summary dd");
-  await expect(totals).toHaveText(["13", "6", "7", "3", "4"]);
+  await expect(totals).toHaveText(["13", "2", "7", "3", "4"]);
   const failed = page.locator(".triage-row").filter({ hasText: "payments-pci-vault" });
   await expect(failed).toContainText("TLS handshake failed");
   await expect(failed.locator("time")).toHaveText("1m 47s ago");
@@ -64,7 +64,7 @@ test("multi-theme switcher, clean routing, scroll stability, telemetry, schema/o
   // Open Checkout -> verify 2AM DRI Triage: Situation Banner, Pool/Sibling Pill, Caller Attribution, 1-Click Plan Drawer, and Correlation Strip
   await page.getByRole("link", { name: "Checkout", exact: true }).click();
   await expect(page).toHaveURL(/\/archives\/Demo%20estate\/investigate\/incident/);
-  await expect(page.getByText("RECOVERED", { exact: true })).toBeVisible();
+  await expect(page.locator(".situation-banner").getByText("Recovered", { exact: true })).toBeVisible();
   await expect(page.getByText("pool-commerce · 2 DBs")).toBeVisible();
   await expect(page.getByRole("link", { name: /Sibling Ledger: 1 active/ })).toBeVisible();
   await expect(page.getByText("payment-worker", { exact: true })).toBeVisible();
@@ -192,7 +192,7 @@ test("multi-theme switcher, clean routing, scroll stability, telemetry, schema/o
       name: "Read-replica WAL replay lag exceeded 18 seconds",
     }),
   ).toBeVisible();
-  await expect(page.getByText("ONGOING INCIDENT")).toBeVisible();
+  await expect(page.locator(".situation-banner").getByText("Open when last seen", { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Schema & advisors", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Schema & index catalog" })).toBeVisible();
   await page.locator(".schema-table-summary").filter({ hasText: "order_items" }).click();

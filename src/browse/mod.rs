@@ -3,11 +3,14 @@
 mod advisors;
 mod catalog;
 mod display;
+mod history;
 mod incidents;
+mod operations;
 mod overview;
 mod projection;
 mod rows;
 mod signals;
+mod snapshots;
 mod source;
 mod statement_label;
 mod workers;

@@ -1,0 +1,11 @@
+// Verify retried receipts against the full physical rows before projecting.
+// Different copies of the same ordinal still fail CheckDeliveries.
+let VerifyRetries = false;
+let Retried = materialize(Matching
+    | summarize Copies=count() by RangeId, Kind, BatchId, RowOrdinal
+    | where Copies > 1
+    | distinct RangeId);
+// Keep this expression streaming. Each consumer needs a different, narrow set of columns.
+let UniqueRows = union
+    (Matching | where RangeId !in (Retried)),
+    (Matching | where RangeId in (Retried) | distinct *);

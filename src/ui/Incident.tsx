@@ -84,7 +84,16 @@ export function Incident({
         );
       case "workload":
       case "resources":
-        return <WindowData {...scope} report={range} view={section} result={detail} />;
+        return (
+          <WindowData
+            {...scope}
+            report={range}
+            view={section}
+            result={detail}
+            totals={reads.totals}
+            gauges={reads.gauges}
+          />
+        );
     }
   }
 
@@ -99,7 +108,12 @@ export function Incident({
         range={range}
       />
       {reads.refreshing && <ReadProgress />}
-      <ErrorBoundary resetKey={section}>{content()}</ErrorBoundary>
+      <ErrorBoundary resetKey={section}>
+        {content()}
+        {reads.history?.status === "error" && (
+          <StateMessage error={reads.history.message} retry={reads.history.retry} />
+        )}
+      </ErrorBoundary>
     </>
   );
 }

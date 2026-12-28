@@ -28,7 +28,7 @@
 
 .corr-strip .corr-bar-col {
   gap: 0;
-  padding-inline: 0;
+  padding-inline: 0.5px;
 }
 
 .corr-strip .corr-seg {

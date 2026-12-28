@@ -1,7 +1,15 @@
+import { incidentTone } from "./incidentEpisodes";
+import { incidentStatus } from "./incidentStatus";
 import { evidenceKey } from "./evidenceIdentity";
-import { changeKey, changeTime, type ChangeClock } from "./changeTime";
-import type { IncidentReadReport } from "./archiveTypes";
-import { historyEpisodes } from "./incidentEpisodes";
+import { changeTime } from "./changeTime";
+import {
+  canOpenEvent,
+  eventLink,
+  recordedEvents,
+  type TimelineEvent,
+  type TimelineProps,
+} from "./timelineEvents";
+import { spaClick } from "./navigation";
 import { RevisionHistory, revisionLabel } from "./RevisionHistory";
 import { IncidentNote } from "./ReportState";
 import { useEffect, useMemo, useState } from "react";
@@ -13,118 +21,72 @@ import {
   History,
   ShieldAlert,
 } from "lucide-react";
-import type { WarehouseWindowReport } from "../../vendor/culprit/app/src/gen/WarehouseWindowReport";
 import type { PublishedResourceSelector, WarehouseConnectionRef } from "./api";
 import { Evidence } from "./Evidence";
 import { stamp } from "./shared";
 import { w } from "./i18n";
 
-type EventFilter = "all" | "revision" | "change" | "deadlock";
+type EventFilter = "all" | TimelineEvent["kind"];
 
-type UnifiedEvent =
-  | {
-      id: string;
-      revisionId: string;
-      kind: "revision";
-      at: string;
-      lifecycle: string;
-      title: string;
-      subtitle: string;
-      detail: string;
-      episode: ReturnType<typeof historyEpisodes>[number];
-    }
-  | {
-      id: string;
-      kind: "change";
-      at: string;
-      clock: ChangeClock;
-      changeKind: string;
-      title: string;
-      detail: string | null;
-    }
-  | {
-      id: string;
-      kind: "deadlock";
-      at: string;
-      pattern: string;
-      title: string;
-      detail: string;
-    };
+function recordedAt(event: TimelineEvent) {
+  return event.kind === "incident"
+    ? event.episode.head.entry.recorded_at
+    : new Date(event.at).toISOString();
+}
+
+function eventDetail(event: TimelineEvent) {
+  switch (event.kind) {
+    case "change":
+      return event.change.detail;
+    case "deadlock":
+      return event.detail;
+    case "incident":
+      return event.episode.head.entry.next_step;
+  }
+}
+
+function eventBadge(event: TimelineEvent, from: string) {
+  switch (event.kind) {
+    case "change":
+      return event.change.kind;
+    case "deadlock":
+      return event.pattern ? w.timelineDeadlock + " · " + event.pattern : w.timelineDeadlock;
+    case "incident":
+      return incidentStatus(event.episode.head.entry, from);
+  }
+}
 
 export function IncidentTimeline({
-  report,
-  windowReport,
+  timeline,
   connection,
   resource,
 }: {
-  report: IncidentReadReport;
-  windowReport?: WarehouseWindowReport | null;
+  timeline: TimelineProps;
   connection: WarehouseConnectionRef;
   resource: PublishedResourceSelector;
 }) {
+  const report = timeline.incidentReport;
+  const history = report && "history" in report ? report.history : null;
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = report.history.entries.find((entry) => entry.revision_id === selectedId);
+  const selected = history?.entries.find((entry) => entry.revision_id === selectedId);
   useEffect(() => {
     if (!selected?.original) setSelectedId(null);
   }, [selected]);
   const [filter, setFilter] = useState<EventFilter>("all");
-
-  const items = useMemo<UnifiedEvent[]>(() => {
-    const out: UnifiedEvent[] = [];
-    for (const episode of historyEpisodes(report)) {
-      const { entry } = episode.head;
-      out.push({
-        id: "rev:" + episode.key,
-        revisionId: entry.revision_id,
-        kind: "revision",
-        at: entry.recorded_at,
-        lifecycle: entry.lifecycle,
-        title: entry.title,
-        subtitle: `${w.first} ${stamp(entry.first_seen_at)} · ${w.last} ${stamp(entry.last_seen_at)}`,
-        detail: entry.next_step,
-        episode,
-      });
-    }
-    const seenChanges = new Set<string>();
-    for (const pub of windowReport?.published ?? []) {
-      for (const ch of pub.changes) {
-        const ev = ch.change.change;
-        if (ev.kind === "not-compared") continue;
-        const key = changeKey(ev);
-        if (seenChanges.has(key)) continue;
-        seenChanges.add(key);
-        out.push({
-          id: "chg:" + key,
-          kind: "change",
-          at: ev.at,
-          clock: ev,
-          changeKind: ev.kind,
-          title: ev.title.text,
-          detail: ev.detail?.text ?? null,
-        });
-      }
-    }
-    for (const dl of windowReport?.telemetry?.deadlocks ?? []) {
-      if (dl.at) {
-        out.push({
-          id: "dl:" + dl.id,
-          kind: "deadlock",
-          at: dl.at,
-          pattern: dl.pattern,
-          title: dl.headline || `Deadlock cycle (${dl.pattern})`,
-          detail: dl.explanation,
-        });
-      }
-    }
-    return out.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  }, [report, windowReport]);
-
+  const items = useMemo(
+    () =>
+      recordedEvents(timeline).sort(
+        (a, b) => Date.parse(recordedAt(b)) - Date.parse(recordedAt(a)),
+      ),
+    [timeline],
+  );
   const filtered = useMemo(
     () => (filter === "all" ? items : items.filter((item) => item.kind === filter)),
     [items, filter],
   );
 
-  const hasExtraStreams = items.some((i) => i.kind !== "revision");
+  if (!items.length && !history) return report ? <IncidentNote report={report} /> : null;
+  const hasExtraStreams = items.some((i) => i.kind !== "incident");
 
   return (
     <section className="panel case timeline-panel">
@@ -143,8 +105,8 @@ export function IncidentTimeline({
               [
                 ["all", `All events (${items.length})`],
                 [
-                  "revision",
-                  `${w.episodeFilter} (${items.filter((x) => x.kind === "revision").length})`,
+                  "incident",
+                  `${w.episodeFilter} (${items.filter((x) => x.kind === "incident").length})`,
                 ],
                 ["change", `Changes (${items.filter((x) => x.kind === "change").length})`],
                 ["deadlock", `Deadlocks (${items.filter((x) => x.kind === "deadlock").length})`],
@@ -164,35 +126,35 @@ export function IncidentTimeline({
         )}
       </header>
 
-      {items.length > 0 && <IncidentNote report={report} />}
+      {report && items.length > 0 && <IncidentNote report={report} />}
       {!filtered.length ? (
         <div className="timeline-empty">
           {filter !== "all"
             ? w.timelineNoMatches
-            : report.discovery_complete && !report.gaps.length && !report.incidents.length
+            : report?.discovery_complete &&
+                !("gaps" in report && report.gaps.length) &&
+                !report.incidents.length
               ? w.none
               : w.limitedIncidents}
         </div>
       ) : (
         <ol className="timeline-stream">
           {filtered.map((item) => {
+            const detail = eventDetail(item);
+            const at = recordedAt(item);
             const tone =
               item.kind === "deadlock"
                 ? "danger"
                 : item.kind === "change"
                   ? "partial"
-                  : item.lifecycle === "active"
-                    ? "danger"
-                    : item.lifecycle === "resolved"
-                      ? "observed"
-                      : "partial";
+                  : incidentTone(item.episode.head.entry, timeline.range.from);
             return (
               <li key={item.id} className="timeline-stream-item">
                 <div className="timeline-stream-time">
                   {item.kind === "change" ? (
-                    changeTime(item.clock)
+                    changeTime(item.change)
                   ) : (
-                    <time dateTime={item.at}>{stamp(item.at)}</time>
+                    <time dateTime={at}>{stamp(at)}</time>
                   )}
                 </div>
                 <div className={`timeline-stream-node node-${tone}`}>
@@ -208,35 +170,42 @@ export function IncidentTimeline({
                   <div className="timeline-card-badges">
                     <span className={`status ${tone}`}>
                       <i />
-                      {item.kind === "revision"
-                        ? item.lifecycle
-                        : item.kind === "deadlock"
-                          ? `deadlock · ${item.pattern}`
-                          : item.changeKind}
+                      {eventBadge(item, timeline.range.from)}
                     </span>
-                    {item.kind === "revision" && (
+                    {item.kind === "incident" && (
                       <span className="case-meta-pill">
                         {revisionLabel(item.episode.head.entry.revision)}
                       </span>
                     )}
                   </div>
-                  <h3>{item.title}</h3>
-                  {item.kind === "revision" && (
-                    <small className="timeline-sub">{item.subtitle}</small>
+                  <h3>
+                    {canOpenEvent(item) ? (
+                      <a href={eventLink(item, timeline.range)} onClick={spaClick}>
+                        {item.label} <ChevronRight size={14} aria-hidden />
+                      </a>
+                    ) : (
+                      item.label
+                    )}
+                  </h3>
+                  {item.kind === "incident" && (
+                    <small className="timeline-sub">
+                      {w.first} {stamp(item.episode.head.entry.first_seen_at)} · {w.last}{" "}
+                      {stamp(item.episode.head.entry.last_seen_at)}
+                    </small>
                   )}
-                  {item.detail && <p>{item.detail}</p>}
-                  {item.kind === "revision" && (
+                  {detail && <p>{detail}</p>}
+                  {item.kind === "incident" && (
                     <RevisionHistory
                       revisions={item.episode.revisions}
-                      range={report}
-                      onInspect={setSelectedId}
+                      range={timeline.range}
+                      onInspect={history ? setSelectedId : undefined}
                     />
                   )}
-                  {item.kind === "revision" && item.episode.head.entry.original && (
+                  {history && item.kind === "incident" && item.episode.head.entry.original && (
                     <button
                       type="button"
                       className="button"
-                      onClick={() => setSelectedId(item.revisionId)}
+                      onClick={() => setSelectedId(item.revision)}
                     >
                       {w.inspectRevision} {item.episode.head.entry.revision}
                       <ChevronRight size={13} />
@@ -267,13 +236,13 @@ export function IncidentTimeline({
         </div>
       )}
 
-      {report.history.limitations.length > 0 && (
+      {history && history.limitations.length > 0 && (
         <details className="provenance-details">
           <summary>
-            Archive provenance &amp; verification notes ({report.history.limitations.length})
+            Archive provenance &amp; verification notes ({history.limitations.length})
           </summary>
           <div className="provenance-body">
-            {report.history.limitations.map((reason, i) => (
+            {history.limitations.map((reason, i) => (
               <p key={i} className="muted">
                 {reason}
               </p>

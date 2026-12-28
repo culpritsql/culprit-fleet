@@ -7,7 +7,7 @@ for (const theme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
       await page.setViewportSize({ width: 1440, height: 1080 });
       await page.clock.setFixedTime(new Date("2026-10-11T12:13:47Z"));
-      await page.goto("http://127.0.0.1:4391/?view=regions");
+      await page.goto("http://127.0.0.1:4392/?view=regions");
       const cards = page.getByRole("article");
       await expect(cards).toHaveCount(3);
       await expect(cards.nth(2).locator("dd").first()).toHaveText("2");

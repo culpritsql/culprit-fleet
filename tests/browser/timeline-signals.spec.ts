@@ -130,7 +130,7 @@ test("correlation aligns normalized events and real sample clocks, without inven
   const strip = page.getByRole("region", { name: "Synchronized window telemetry" });
   await expect(strip).toBeVisible();
   await expect(strip).toContainText("0 – 1%");
-  await expect(strip).toContainText("0 – 30 ms");
+  await expect(strip).toContainText("Peak 30ms");
   await expect(strip.locator(".corr-bar-col")).toHaveCount(1);
   const event = strip.getByRole("link", { name: /Deadlock/ });
   await expect(event).toHaveAttribute("style", /left: 25%/);

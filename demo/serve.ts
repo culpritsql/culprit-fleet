@@ -1,5 +1,7 @@
 import { version } from "../package.json";
 // Local sample data for the production UI. This entry point is excluded from the web image.
+import { project } from "../src/ui/demo/project";
+import { overview } from "../src/ui/demo/directory";
 import { resolve, sep } from "node:path";
 import {
   archives,
@@ -10,6 +12,9 @@ import {
   sampleWindow,
 } from "./archives";
 
+// Exercise either supported archive reader with the same sample records.
+// Normal demo traffic takes the same projected route as the ADX reader.
+const projected = !Bun.argv.includes("--native");
 const access = {
   view_fleet: true,
   inspect_evidence: true,
@@ -74,7 +79,7 @@ const server = Bun.serve({
       if (url.pathname === "/api/archive/connections")
         return json(
           archives.map(({ name, revision }) => ({
-            reference: { name, revision }, projected: false,
+            reference: { name, revision }, projected,
           })),
         );
       if (url.pathname === "/auth/logout") return Response.redirect(url.origin);
@@ -189,10 +194,13 @@ const server = Bun.serve({
     switch (url.pathname) {
       case "/api/archive/fleet":
         return json(fleet(archive, body.request));
+      case "/api/archive/overview":
+        return json(overview(body.request, archive.rows));
       case "/api/archive/incident":
         return json(incidentForResource(archive, body.resource.database));
       case "/api/archive/window":
-        return json(sampleWindow(archive, body.request));
+        const report = sampleWindow(archive, body.request);
+        return json(projected ? project(report, body.purpose, body.incident_revision) : report);
       case "/api/archive/artifacts": {
         const res = sampleArtifacts(archive, body.request);
         if (!res) return new Response(null, { status: 404 });

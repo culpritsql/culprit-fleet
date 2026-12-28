@@ -20,6 +20,9 @@ use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::ops::Range;
 use tokio_util::sync::CancellationToken;
 
+mod read;
+pub(super) use read::read;
+mod samples;
 #[cfg(test)]
 mod tests;
 
@@ -307,7 +310,10 @@ impl<'a> Projection<'a> {
                 .resources
                 .last_mut()
                 .filter(|last| last.original == cap.original);
-            let sample = ResourceSample::from_measurement(sample);
+            // The archive owns full measurements. Only chart values travel
+            // to the browser after the native owner resolves their semantics.
+            let mut sample = ResourceSample::from_measurement(sample);
+            sample.measurement = None;
             if let Some(group) = group {
                 group.samples.push(sample);
             } else {
@@ -354,12 +360,10 @@ impl Observations {
     fn add(&mut self, kind: &str, data: &str) -> Result<()> {
         match kind {
             "capture" => self.captures.push(decode(data)?),
-            "sample" => {
-                let row: Measured<ResourceMeasurement> = decode(data)?;
-                if !row.value.is_valid() {
-                    return Err(invalid());
-                }
-                self.samples.entry(row.id).or_default().push(row.value);
+            "samples" => {
+                let row: Measured<samples::Series> = decode(data)?;
+                row.value
+                    .append_to(self.samples.entry(row.id).or_default())?;
             }
             "wait" => {
                 let row: Measured<Wait> = decode(data)?;
